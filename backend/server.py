@@ -21,6 +21,7 @@ from ipaddress import ip_address
 from datetime import date, datetime, timedelta
 from typing import Annotated, Optional, Dict, Any, Literal
 from pathlib import Path
+from stat import S_ISREG
 from uuid import UUID, uuid4
 
 # Add project root and Financial-MCP-Agent to path
@@ -80,7 +81,7 @@ from backend.tasks import ACTIVE_STATUSES, RunnerReplaced, TaskDatabaseError, Ta
 from backend.api_models import (
     AnalysisCreated, AnalysisDeleted, AnalysisHistory, AnalysisPartial, AnalysisReport,
     AnalysisRetry, AnalysisStatusResponse, ApiError, IndexMarketResponse, MarketError,
-    OperatorTasks, PdfError, StockMarketResponse,
+    OperatorTasks, PdfAvailability, PdfError, PdfState, StockMarketResponse,
 )
 
 # Import MCP cleanup function
@@ -651,9 +652,16 @@ async def checkpoint_analysis(session: AnalysisStatus, report=None):
                                task_snapshot(session), report)
 
 
+def pdf_file_ready(pdf_path: str) -> bool:
+    try:
+        file = os.stat(pdf_path)
+    except OSError:
+        return False
+    return S_ISREG(file.st_mode) and file.st_size > 0
+
+
 def report_state(markdown_path: str) -> str:
-    pdf = Path(derive_pdf_path(markdown_path))
-    if pdf.is_file() and pdf.stat().st_size:
+    if pdf_file_ready(derive_pdf_path(markdown_path)):
         return "ready"
     if is_pdf_generation_running(markdown_path):
         return "pending"
@@ -1123,42 +1131,46 @@ async def get_analysis_result(session: AnalysisStatus = Depends(require_owned_an
 
     return session.result
 
+def resolve_report_pdf(session: AnalysisStatus) -> str | PdfState:
+    if session.status not in {"completed", "degraded"}:
+        raise HTTPException(status_code=400, detail=f"Analysis not completed. Current status: {session.status}")
+
+    report_path = (session.result or {}).get("report_path")
+    if not report_path:
+        return PdfState(status="unavailable", message="No report file found")
+    pdf_path = derive_pdf_path(report_path)
+
+    if pdf_file_ready(pdf_path):
+        return pdf_path
+    status = session.result.get("pdf_status") or get_pdf_status(report_path)["status"]
+    if status == "failed":
+        return PdfState(status="failed", message="PDF 生成失败，请在本机检查 Pandoc 与 XeLaTeX/Tectonic 日志。")
+    if status == "pending":
+        return PdfState(status="pending", message="PDF 正在生成。")
+    if pdf_file_ready(pdf_path):
+        return pdf_path
+    return PdfState(status="unavailable", message="PDF 文件不可用。")
+
+
+@app.get("/api/report-pdf/{analysis_id}/status", response_model=PdfAvailability,
+         responses={**TASK_ERRORS, 400: {"model": ApiError}})
+async def get_report_pdf_status(session: AnalysisStatus = Depends(require_owned_analysis)):
+    """Check PDF availability without requesting the attachment."""
+    pdf = resolve_report_pdf(session)
+    return {"status": pdf.status if isinstance(pdf, PdfState) else "ready"}
+
+
 @app.get("/api/report-pdf/{analysis_id}", response_class=FileResponse, responses={
     **TASK_ERRORS,
     200: {"content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}}},
     206: {"content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}}},
     400: {"model": ApiError}, 404: {"model": PdfError}, 500: {"model": PdfError},
 })
-async def download_report_pdf(session: AnalysisStatus = Depends(require_owned_analysis)):
-    """Download the PDF report for a completed analysis.
-
-    Only complete PDFs are published. Distinguish a failed build from a pending
-    background job so the frontend can stop polling on missing tools or TeX errors.
-    """
-
-    if session.status not in {"completed", "degraded"}:
-        raise HTTPException(status_code=400, detail=f"Analysis not completed. Current status: {session.status}")
-
-    # Get report_path from result
-    report_path = ""
-    if session.result:
-        report_path = session.result.get("report_path", "")
-
-    if not report_path:
-        raise HTTPException(status_code=404, detail={"status": "unavailable", "message": "No report file found"})
-
-    # Derive PDF path from MD path (file-system-based approach)
-    # reports/md/xxx.md -> reports/pdf/xxx.pdf (shared helper)
-    pdf_path = derive_pdf_path(report_path)
-
-    if not os.path.isfile(pdf_path) or not os.path.getsize(pdf_path):
-        status = session.result.get("pdf_status") or get_pdf_status(report_path)["status"]
-        if status == "failed":
-            raise HTTPException(500, {"status": "failed", "message": "PDF 生成失败，请在本机检查 Pandoc 与 XeLaTeX/Tectonic 日志。"})
-        if status == "pending":
-            raise HTTPException(404, {"status": "pending", "message": "PDF 正在生成。"})
-        if not os.path.isfile(pdf_path) or not os.path.getsize(pdf_path):
-            raise HTTPException(404, {"status": "unavailable", "message": "PDF 文件不可用。"})
+async def download_report_pdf(session: AnalysisStatus = Depends(require_owned_analysis), attachment: bool = True):
+    """Download the PDF report for a completed analysis."""
+    pdf_path = resolve_report_pdf(session)
+    if isinstance(pdf_path, PdfState):
+        raise HTTPException(500 if pdf_path.status == "failed" else 404, detail=pdf_path.model_dump())
 
     # Generate a user-friendly filename
     company_name = (session.result and session.result.get("company_name", "")) or "report"
@@ -1170,7 +1182,8 @@ async def download_report_pdf(session: AnalysisStatus = Depends(require_owned_an
     return FileResponse(
         path=pdf_path,
         media_type="application/pdf",
-        filename=download_name
+        filename=download_name,
+        content_disposition_type="attachment" if attachment else "inline",
     )
 
 @app.get("/api/history", response_model=AnalysisHistory, responses=STORAGE_ERRORS)

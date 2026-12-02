@@ -369,12 +369,16 @@ test('PDF pending response keeps polling until the file is ready', async () => {
   const outcomes = [];
   const scheduled = [];
   const responses = [
-    { ok: false, json: async () => ({ detail: { status: 'pending' } }) },
-    { ok: true },
+    { ok: true, json: async () => ({ status: 'pending' }) },
+    { ok: true, json: async () => ({ status: 'ready' }) },
   ];
   const context = vm.createContext({
     API_BASE: '/api', currentAnalysisId: 'probe', pdfPollingTimer: null,
-    fetch: async () => responses.shift(), clearTimeout() {},
+    fetch: async (url) => {
+      assert.equal(url, '/api/report-pdf/probe/status');
+      return responses.shift();
+    },
+    clearTimeout() {},
     setTimeout: (fn, ms) => { scheduled.push({ fn, ms }); return 1; },
     enablePdfButton: () => outcomes.push('ready'),
     pdfGenerationFailed: () => outcomes.push('failed'),

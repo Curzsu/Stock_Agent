@@ -28,6 +28,7 @@ async function stubApi(page: Page, handle: (route: Route, path: string) => Promi
 test('opens a degraded report from history and downloads the PDF after it becomes ready', async ({ page }) => {
   const pdf = Buffer.from('%PDF-1.4\n%%EOF\n');
   let probes = 0;
+  let downloads = 0;
   await stubApi(page, async (route, path) => {
     if (path === '/api/history') {
       await route.fulfill({ json: { history: [
@@ -36,12 +37,14 @@ test('opens a degraded report from history and downloads the PDF after it become
       ] } });
     } else if (path === '/api/result/report-1') {
       await route.fulfill({ json: initial });
-    } else if (route.request().headers().range === 'bytes=0-0') {
+    } else if (path === '/api/report-pdf/report-1/status') {
       probes += 1;
-      if (probes === 1) await route.fulfill({ status: 404, json: { detail: { status: 'pending' } } });
-      else await route.fulfill({ status: 206, headers: { 'Content-Range': `bytes 0-0/${pdf.length}` }, contentType: 'application/pdf', body: pdf.subarray(0, 1) });
+      await route.fulfill({ json: { status: probes === 1 ? 'pending' : 'ready' } });
     } else {
-      await route.fulfill({ contentType: 'application/pdf', headers: { 'Content-Disposition': 'attachment; filename="FINEX_600519.pdf"' }, body: pdf });
+      downloads += 1;
+      expect(route.request().headers().range).toBeUndefined();
+      expect(new URL(route.request().url()).searchParams.get('attachment')).toBe('false');
+      await route.fulfill({ contentType: 'application/pdf', headers: { 'Content-Disposition': 'inline; filename="FINEX_600519.pdf"' }, body: pdf });
     }
   });
   await page.goto(`${preview}/`);
@@ -57,6 +60,8 @@ test('opens a degraded report from history and downloads the PDF after it become
   await expect(page.getByText('正在生成 PDF...')).toBeVisible();
   await page.getByRole('navigation', { name: '报告章节' }).getByRole('link', { name: /综合研判/ }).click();
   await expect(page).toHaveURL(/#report-summary$/);
+  await expect(page.getByRole('button', { name: '下载 PDF 报告' })).toBeVisible();
+  expect(downloads).toBe(0);
   const downloadEvent = page.waitForEvent('download');
   await page.getByRole('button', { name: '下载 PDF 报告' }).click();
   const download = await downloadEvent;
@@ -87,8 +92,8 @@ test('retries a failed dimension and clears the previous report and PDF state', 
       } });
     } else if (path.endsWith('/partial')) {
       await route.fulfill({ json: { results: { fundamental_analysis: '已有基本面结果' } } });
-    } else if (started) {
-      await route.fulfill({ status: 500, json: { detail: { status: 'failed' } } });
+    } else if (path.endsWith('/status')) {
+      await route.fulfill({ json: { status: started ? 'failed' : 'ready' } });
     } else {
       await route.fulfill({ contentType: 'application/pdf', body: '%' });
     }

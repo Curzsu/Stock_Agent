@@ -177,6 +177,9 @@ for (const width of [1280, 390]) {
     const controls = ['background-color', 'border-top-color', 'border-top-width', 'border-top-left-radius', 'font-size'];
     const search = page.getByRole('textbox', { name: '股票代码或公司名称' });
     expect(await computed(search.locator('..'), surface)).toEqual(await computed(legacy.locator('.search-wrapper'), surface));
+    expect(await computed(search.locator('..'), ['width'])).toEqual(await computed(legacy.locator('.search-wrapper'), ['width']));
+    const history = page.getByRole('region', { name: '历史报告' });
+    expect((await index.boundingBox())!.y).toBeLessThan((await history.boundingBox())!.y);
     expect(await computed(page.getByRole('button', { name: '开始分析' }), controls))
       .toEqual(await computed(legacy.locator('#analyzeBtn'), controls));
     expect(await computed(index, surface)).toEqual(await computed(legacy.locator('#marketSection'), surface));

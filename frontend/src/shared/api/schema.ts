@@ -143,6 +143,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/report-pdf/{analysis_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Report Pdf Status
+         * @description Check PDF availability without requesting the attachment.
+         */
+        get: operations["get_report_pdf_status_api_report_pdf__analysis_id__status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/report-pdf/{analysis_id}": {
         parameters: {
             query?: never;
@@ -153,9 +173,6 @@ export interface paths {
         /**
          * Download Report Pdf
          * @description Download the PDF report for a completed analysis.
-         *
-         *     Only complete PDFs are published. Distinguish a failed build from a pending
-         *     background job so the frontend can stop polling on missing tools or TeX errors.
          */
         get: operations["download_report_pdf_api_report_pdf__analysis_id__get"];
         put?: never;
@@ -842,6 +859,14 @@ export interface components {
             username: string;
             /** Is Active */
             is_active: boolean;
+        };
+        /** PdfAvailability */
+        PdfAvailability: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ready" | "pending" | "failed" | "unavailable";
         };
         /** PdfError */
         PdfError: {
@@ -1538,9 +1563,96 @@ export interface operations {
             };
         };
     };
-    download_report_pdf_api_report_pdf__analysis_id__get: {
+    get_report_pdf_status_api_report_pdf__analysis_id__status_get: {
         parameters: {
             query?: never;
+            header?: never;
+            path: {
+                analysis_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PdfAvailability"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    download_report_pdf_api_report_pdf__analysis_id__get: {
+        parameters: {
+            query?: {
+                attachment?: boolean;
+            };
             header?: never;
             path: {
                 analysis_id: string;

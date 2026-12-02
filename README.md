@@ -119,6 +119,8 @@ python -m uvicorn backend.server:app --host 127.0.0.1 --port 8100
 
 任务和报告索引保存在 PostgreSQL，Markdown 和 PDF 默认写入 `agents/reports/workbench/<任务ID>/`。可用 `FINEX_REPORT_DIR` 指定专用持久目录。原有未关联账号的文件可在本机归档中查找。已完成任务重启后可以继续查看，运行中或排队的任务会标记为中断并保留完成的片段。
 
+备份时配套保存 PostgreSQL 数据库、报告目录和模型配置密钥。密钥需单独保存。[本机备份与恢复步骤](docs/development.md#本机备份与恢复)
+
 本机使用单个 FastAPI 执行进程。新建任务与维度重试共用并发上限，默认每账号 1 个、全局 3 个，可通过 `FINEX_MAX_USER_TASKS` 和 `FINEX_MAX_ACTIVE_TASKS` 调整。
 
 ## PDF 导出

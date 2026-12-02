@@ -77,10 +77,14 @@ export function AppRoutes() {
             {intro && <Opening />}
             <section className={styles.hero} data-intro={intro || undefined} inert={opening || undefined}>
               <header className={styles.heroHeader}>
-                <div className={styles.brand}><span>FX</span> FINEX</div>
-                <span className={styles.tagline}>金融分析智能体系统</span>
-                <a href={legacyHome}>打开 FINEX 工作台</a>
-                <AccountActions />
+                <div className={styles.heroIdentity}>
+                  <div className={styles.brand}><span>FX</span> FINEX</div>
+                  <span className={styles.tagline}>金融分析智能体系统</span>
+                </div>
+                <div className={styles.heroActions}>
+                  <a href={legacyHome}>打开 FINEX 工作台</a>
+                  <AccountActions />
+                </div>
               </header>
               <div className={styles.heroContent}>
                 <h1><span>智能</span><span>金融分析</span></h1>
@@ -88,8 +92,8 @@ export function AppRoutes() {
                 <PrivateContent anonymous="prompt"><AnalysisForm /></PrivateContent>
               </div>
             </section>
-            <PrivateContent anonymous="hide"><HistoryPanel /></PrivateContent>
             <MarketPanel variant="index" />
+            <PrivateContent anonymous="hide"><HistoryPanel /></PrivateContent>
           </>
         )} />
         <Route path="/login" element={<LoginPage />} />

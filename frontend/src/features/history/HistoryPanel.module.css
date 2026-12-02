@@ -16,7 +16,7 @@
 .cardHeading { display: flex; align-items: start; justify-content: space-between; gap: .75rem; margin-bottom: 1rem; }
 .card h3 { margin: 0 0 6px; font-size: 1.375rem; font-weight: 600; }
 .code { display: inline-block; padding: .375rem .75rem; border-radius: 6px; color: #806127; font-size: .8125rem; background: rgba(201,162,39,.12); }
-.date { margin: 0; color: #525252; font-size: 1rem; line-height: 1.7; }
+.date { margin: 0; padding-top: .75rem; border-top: 1px dashed rgba(0,0,0,.08); color: #525252; font-size: 1rem; line-height: 1.7; }
 .status { flex: none; color: var(--wb-green); font-size: 12px; }
 .status::before { content: "● "; }
 :is([data-status="error"], [data-status="interrupted"]) .status { color: var(--wb-red); }

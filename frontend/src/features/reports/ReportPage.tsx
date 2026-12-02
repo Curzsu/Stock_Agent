@@ -32,7 +32,7 @@ function PdfDownload({ id }: { id: string }) {
     setDownloading(true);
     setError('');
     try {
-      const response = await fetchPrivate(scope, pdfUrl(id), { signal: controller.signal });
+      const response = await fetchPrivate(scope, pdfUrl(id) + '?attachment=false', { signal: controller.signal });
       if (!response.ok || !response.headers.get('Content-Type')?.includes('application/pdf')) {
         await response.body?.cancel();
         throw new Error('PDF 下载暂不可用，请稍后重试。');

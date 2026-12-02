@@ -105,6 +105,10 @@ class PdfState(BaseModel):
     message: str
 
 
+class PdfAvailability(BaseModel):
+    status: Literal["ready", "pending", "failed", "unavailable"]
+
+
 class PdfError(BaseModel):
     detail: str | PdfState
 

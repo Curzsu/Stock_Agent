@@ -29,6 +29,7 @@ class TestAnonymousAccess(unittest.TestCase):
                 ("POST", "/api/analyze", {"json": {"query": "600519"}}),
                 ("GET", "/api/status/missing", {}),
                 ("GET", "/api/history", {}),
+                ("GET", "/api/report-pdf/missing/status", {}),
                 ("GET", "/api/session", {}),
             ):
                 with self.subTest(path=path):
@@ -220,6 +221,10 @@ class TestPostgresAccounts(unittest.TestCase):
                     self.assertEqual(owned.status_code, 200)
                     self.assertEqual(owned.headers["Cache-Control"], "no-store")
                     self.assertNotIn("private.pdf", owned.text)
+            pdf_status = f"/api/report-pdf/{task_id}/status"
+            self.assertEqual(self.bob.get(pdf_status).status_code, 404)
+            self.assertEqual(self.alice.get(pdf_status).json(), {"status": "ready"})
+            self.assertEqual(self.bob.get(f"/api/report-pdf/{task_id}?attachment=false").status_code, 404)
             retry = f"/api/analysis/{task_id}/retry/news"
             self.assertEqual(self.bob.post(retry, headers=bob_headers).status_code, 404)
             self.assertEqual(self.bob.delete(f"/api/history/{task_id}", headers=bob_headers).status_code, 404)

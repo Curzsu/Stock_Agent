@@ -8,7 +8,7 @@
   display: flex;
   flex-direction: column;
   min-height: 85vh;
-  padding: 0 5vw;
+  padding: 0 2rem;
   overflow: hidden;
   background: var(--warm-bg);
 }
@@ -25,16 +25,18 @@
   content: "";
 }
 
-.heroHeader, .heroContent { width: min(100%, 1200px); margin-inline: auto; }
-.heroHeader { display: flex; align-items: center; gap: clamp(.75rem, 3vw, 2rem); padding: 1.5rem 0; }
+.heroHeader, .heroContent { width: min(100%, 1336px); margin-inline: auto; }
+.heroHeader, .heroIdentity, .heroActions { display: flex; align-items: center; gap: clamp(.75rem, 3vw, 2rem); }
+.heroHeader { justify-content: space-between; padding: 1.5rem 0; }
+.heroActions { flex-wrap: wrap; }
 .brand { color: #0a0a0a; font-size: 1.625rem; font-weight: 500; letter-spacing: .12em; white-space: nowrap; }
 .brand span, .heroContent h1 span:last-child { color: var(--gold); }
 .tagline { padding-left: 1.5rem; border-left: 1px solid rgba(0,0,0,.08); color: #737373; font-size: .9375rem; }
 .heroContent { display: grid; flex: 1; align-content: center; justify-items: center; padding: 3rem 0 4rem; text-align: center; }
-.heroContent h1 { margin: 0 0 1.5rem; font: 500 clamp(3.5rem, 8vw, 6.5rem)/1.25 var(--wb-sans); letter-spacing: -.03em; }
+.heroContent h1 { margin: 0 0 1.5rem; color: #0a0a0a; font: 500 clamp(3.5rem, 8vw, 6.5rem)/1.25 var(--wb-sans); letter-spacing: -.03em; }
 .heroContent h1 span { display: block; }
-.heroContent > p { margin: 0; color: #525252; font-size: 17px; }
-.heroHeader a { margin-inline-start: auto; color: var(--wb-ink); font-size: .875rem; }
+.heroContent > p { margin: 0; color: #525252; font-size: 1.125rem; line-height: 1.6; }
+.heroHeader a { color: var(--wb-ink); font-size: .875rem; }
 
 .opening {
   position: fixed;
@@ -66,9 +68,9 @@
 @keyframes openingLetter { from { opacity: 0; transform: translateY(100%); } to { opacity: 1; transform: none; } }
 @keyframes openingLine { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 
-@media (max-width: 430px) {
-  .tagline { padding-left: .75rem; font-size: .8rem; }
-  .heroHeader { flex-wrap: wrap; }
+@media (max-width: 768px) {
+  .tagline { padding-left: 0; border-left: 0; }
+  .heroHeader, .heroIdentity { flex-direction: column; align-items: flex-start; }
 }
 @media (prefers-reduced-motion: reduce) {
   .opening { display: none; }

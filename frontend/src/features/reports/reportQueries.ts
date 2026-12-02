@@ -2,7 +2,7 @@ import { queryOptions } from '@tanstack/react-query';
 import { HttpError } from '../../shared/api/getJson';
 import type { components } from '../../shared/api/schema';
 import type { Agent } from '../analysis/progress';
-import { fetchPrivate, privateJson, taskKey, type SessionScope } from '../session/SessionContext';
+import { privateJson, taskKey, type SessionScope } from '../session/SessionContext';
 
 export type ReportResult = components['schemas']['AnalysisReport'];
 
@@ -27,23 +27,15 @@ export function reportQuery(scope: SessionScope, id: string) {
   });
 }
 
-type PdfStatus = 'ready' | 'pending' | 'failed' | 'unavailable';
-
-async function fetchPdfStatus(scope: SessionScope, id: string, signal: AbortSignal): Promise<PdfStatus> {
-  const response = await fetchPrivate(scope, pdfUrl(id), { signal, headers: { Range: 'bytes=0-0' } });
-  if (response.ok) {
-    await response.body?.cancel();
-    return response.headers.get('Content-Type')?.includes('application/pdf') ? 'ready' : 'unavailable';
-  }
-  const payload = await response.json().catch(() => null);
-  if (response.status === 404 && payload?.detail?.status === 'pending') return 'pending';
-  return payload?.detail?.status === 'failed' ? 'failed' : 'unavailable';
-}
-
 export function pdfStatusQuery(scope: SessionScope, id: string) {
   return queryOptions({
     queryKey: pdfKey(scope.session.user_id, id),
-    queryFn: ({ signal }) => fetchPdfStatus(scope, id, AbortSignal.any([signal, AbortSignal.timeout(15000)])),
+    queryFn: async ({ signal }) => {
+      const result = await privateJson<components['schemas']['PdfAvailability']>(scope, pdfUrl(id) + '/status', {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+      });
+      return result.status;
+    },
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,

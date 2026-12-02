@@ -2,6 +2,39 @@
 
 安装、启动和常用配置见 [项目 README](../README.md)。本页保留兼容层、重试和运行环境的细节。
 
+## 本机备份与恢复
+
+按 README 通过 Docker Compose 启动 PostgreSQL。等待数据库就绪，设置 `DATABASE_URL`，从项目根目录运行 `python -m backend.accounts migrate`，再用虚拟环境启动 FastAPI。更新 React 后运行 `npm run build --prefix frontend`，工作台入口为 `http://127.0.0.1:8100/react-preview/`。[启动流程](../README.md#3-启动并发起研究)
+
+备份时先停止 FastAPI，确保任务和 PDF 文件在备份期间保持静止。保留 PostgreSQL 命名卷，并同时归档数据库和整个报告目录。默认目录为 `agents/reports/workbench`，如果设置了 `FINEX_REPORT_DIR`，使用该值。保管生成模型配置时使用的 `FINEX_MODEL_CONFIG_KEY`，与归档分开存放。
+
+在已设置 Compose 环境变量的 PowerShell 中执行。示例使用默认数据库名和角色 `finex`。若报告目录配置在 `agents/.env`，将 `$reportRoot` 替换为该目录。
+
+```powershell
+New-Item -ItemType Directory -Path '.runtime' -Force | Out-Null
+$backupDir = New-Item -ItemType Directory -Path (Join-Path '.runtime' ('backup-' + (Get-Date -Format yyyyMMddHHmmss)))
+$reportRoot = if ($env:FINEX_REPORT_DIR) { $env:FINEX_REPORT_DIR } else { 'agents/reports/workbench' }
+$container = docker compose ps -q postgres
+$dump = Join-Path $backupDir.FullName 'database.dump'
+$reports = Join-Path $backupDir.FullName 'reports.tar.gz'
+docker compose exec -T postgres pg_dump -U finex --format=custom --file=/tmp/finex-backup.dump finex
+docker cp "${container}:/tmp/finex-backup.dump" $dump
+tar.exe -czf $reports -C $reportRoot .
+```
+
+为恢复演练选一个尚未使用的数据库名和报告目录。每条命令成功后再继续。恢复数据库和报告目录后，将宿主机的 `DATABASE_URL`、`FINEX_REPORT_DIR` 指向恢复目标，并配置与备份对应的模型配置密钥。执行迁移并启动 FastAPI，用原账号检查历史、报告和 PDF，再用第二个账号验证报告归属。
+
+```powershell
+$restoreDb = 'finex_restore_test'
+$restoreRoot = New-Item -ItemType Directory -Path '.runtime/finex-restore-reports'
+docker compose exec -T postgres createdb -U finex $restoreDb
+docker cp $dump "${container}:/tmp/finex-restore.dump"
+docker compose exec -T postgres pg_restore -U finex --no-owner --single-transaction --exit-on-error --dbname=$restoreDb /tmp/finex-restore.dump
+tar.exe -xzf $reports -C $restoreRoot.FullName
+```
+
+验证容器重建时，先停止 FastAPI，用 `docker compose up -d --force-recreate --wait postgres` 重建容器并复用命名卷，再启动 FastAPI 检查历史与报告。重启 FastAPI 时，未结束的任务会显示为中断，仍可查看已保存的分阶段结果。
+
 ## Gemini 兼容层
 
 Google AI Studio 的 Gemini Key 可配合 Google 的 OpenAI 兼容接口使用：

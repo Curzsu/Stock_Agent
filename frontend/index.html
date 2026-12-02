@@ -4190,41 +4190,59 @@
     async function pollPdfAvailability() {
       if (pdfPollingTimer) clearTimeout(pdfPollingTimer);
       if (!currentAnalysisId) return;
+      const analysisId = currentAnalysisId;
 
       try {
-        const res = await fetch(`${API_BASE}/report-pdf/${currentAnalysisId}`);
-        if (res.ok) {
-          // PDF is ready!
+        const res = await fetch(`${API_BASE}/report-pdf/${analysisId}/status`);
+        const { status } = res.ok ? await res.json() : {};
+        if (analysisId !== currentAnalysisId) return;
+        if (status === 'ready') {
           enablePdfButton();
-          return;
-        }
-
-        const data = await res.json();
-        const status = data?.detail?.status || data?.status || '';
-
-        if (status === 'pending') {
-          // Still generating, poll again in 3 seconds
+        } else if (status === 'pending') {
           pdfPollingTimer = setTimeout(pollPdfAvailability, 3000);
         } else {
-          // unavailable or other error
           pdfGenerationFailed();
         }
       } catch (e) {
-        // Network error, retry
-        pdfPollingTimer = setTimeout(pollPdfAvailability, 5000);
+        if (analysisId === currentAnalysisId) pdfPollingTimer = setTimeout(pollPdfAvailability, 5000);
       }
     }
 
     // PDF download button click handler
-    document.getElementById('downloadPdfBtn').addEventListener('click', () => {
+    document.getElementById('downloadPdfBtn').addEventListener('click', async (event) => {
       if (!currentAnalysisId) return;
-      const url = `${API_BASE}/report-pdf/${currentAnalysisId}`;
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = '';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
+      const analysisId = currentAnalysisId;
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        const response = await fetch(`${API_BASE}/report-pdf/${analysisId}?attachment=false`, {
+          cache: 'no-store', signal: AbortSignal.timeout(30000),
+        });
+        if (!response.ok || !response.headers.get('Content-Type')?.includes('application/pdf')) {
+          await response.body?.cancel();
+          throw new Error('PDF response unavailable');
+        }
+        const file = await response.blob();
+        if (analysisId !== currentAnalysisId) return;
+        const disposition = response.headers.get('Content-Disposition') || '';
+        const encoded = disposition.match(/filename\*=utf-8''([^;]+)/i)?.[1];
+        let name = disposition.match(/filename="([^"]+)"/i)?.[1] || 'FINEX_研报.pdf';
+        if (encoded) {
+          try { name = decodeURIComponent(encoded); } catch { /* Use the fallback filename. */ }
+        }
+        const url = URL.createObjectURL(file);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = name;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch {
+        if (analysisId === currentAnalysisId) showConfigToast('PDF 下载暂不可用，请稍后重试。', true);
+      } finally {
+        if (analysisId === currentAnalysisId) button.disabled = false;
+      }
     });
 
     function runDemoSimulation() {
