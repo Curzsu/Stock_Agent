@@ -1,0 +1,71 @@
+.login {
+  display: grid;
+  place-items: center;
+  min-height: 100svh;
+  padding: 24px;
+}
+
+.card {
+  display: grid;
+  gap: 18px;
+  width: min(100%, 420px);
+  padding: clamp(22px, 5vw, 36px);
+  border: 1px solid var(--wb-line);
+  border-radius: 16px;
+  background: var(--wb-paper-raised);
+  box-shadow: 0 14px 30px rgba(69, 55, 34, .12);
+}
+
+.card h1, .card p { margin: 0; }
+.card label { display: grid; gap: 6px; }
+
+.card input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--wb-line);
+  border-radius: 8px;
+  background: var(--warm-bg);
+  color: var(--wb-ink);
+  font: inherit;
+}
+
+.primary {
+  display: inline-block;
+  min-height: 42px;
+  padding: 10px 18px;
+  border: 1px solid var(--wb-green);
+  border-radius: 8px;
+  background: var(--wb-green);
+  color: #fff;
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.primary:disabled { opacity: .6; cursor: default; }
+.privateContent:not([hidden]) { display: contents; }
+
+.account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.account button {
+  padding: 5px 8px;
+  border: 1px solid var(--wb-line);
+  border-radius: 6px;
+  background: var(--wb-paper-raised);
+  color: var(--wb-ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.routeAccount {
+  display: flex;
+  justify-content: flex-end;
+  padding: 8px clamp(16px, 5vw, 64px) 0;
+}

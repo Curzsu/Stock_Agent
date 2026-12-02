@@ -18,7 +18,7 @@
 | 4 | 失败重试、报告、PDF、历史与离线主流程 | 已完成 |
 | 5 | 后端响应契约、Docker PostgreSQL、个人会话与任务归属 | 已完成 |
 | 6 | PostgreSQL 任务与报告持久化、提交幂等和并发上限 | 已完成 |
-| 7 | 本机运维、登录界面与跨标签页缓存隔离 | 待实现 |
+| 7 | 本机运维、登录界面与跨标签页缓存隔离 | 已完成 |
 | 8 | 本机完整试用、视觉对照与恢复验证 | 待实现 |
 
 每完成一阶段，记录验收命令和结果、涉及范围、下一阶段的起点，并保留一个本地提交。新会话先运行 `git status --short --branch` 和 `git log -5 --oneline`，阅读本文和架构文档，再从第一项未完成的验收继续。中断在阶段中间时，先核对未提交 diff 和最近一次验证。初始基线为 `63a7200`，两组旧 Node 测试共 73 项通过。
@@ -81,9 +81,9 @@ npm.cmd run test:browser --prefix frontend
 
 ## 阶段 7 · 本机运维与浏览器会话
 
-- [ ] 让 `/ops` 承接 A–E 模型配置、试用账号开设与停用、全局任务和本机删除。页面、运维接口和兼容保留的旧删除接口共用本机访问校验。保留现有配置切换和删除回归。
-- [ ] 在 `features/session/` 接通登录、退出、当前用户与安全站内回跳。私有 Query 键从用户 ID 开始，详情再加任务 ID。退出、过期或换号时经 BroadcastChannel 取消请求、关闭 Worker、清除旧缓存和页面内容，恢复可见时复核会话。
-- [ ] 浏览器测试覆盖私人直链登录回跳、外站地址拒绝、双标签页换号和在途报告响应迟到。后端测试验证运维请求只接受本机访问。
+- [x] 让 `/ops` 承接 A–E 模型配置、试用账号开设与停用、全局任务和本机删除。页面、运维接口和兼容保留的旧删除接口共用本机访问校验。保留现有配置切换和删除回归。
+- [x] 在 `features/session/` 接通登录、退出、当前用户与安全站内回跳。私有 Query 键从用户 ID 开始，详情再加任务 ID。退出、过期或换号时经 BroadcastChannel 取消请求、关闭 Worker、清除旧缓存和页面内容，恢复可见时复核会话。
+- [x] 浏览器测试覆盖私人直链登录回跳、外站地址拒绝、双标签页换号和在途报告响应迟到。后端测试验证运维请求只接受本机访问。
 
 ## 阶段 8 · 本机完整试用
 
@@ -97,6 +97,7 @@ npm.cmd run test:browser --prefix frontend
 
 ## 完成记录
 
+- 2026-12-02 · 阶段 7。运行 `npm run check --prefix frontend` 和 `npm run test:browser --prefix frontend`，通过前端类型检查、构建、15 项 Vitest 和 27 项离线 Chrome 测试。旧版 73 项 Node 回归通过。`python scripts/run_ci_tests.py app` 在独立 Docker PostgreSQL 上通过 28 个测试文件，覆盖运维访问边界、账号停用撤销会话、跨账号任务列表与删除。用宿主机 FastAPI 和 Chrome 验证 `/ops` 创建账号、启用模型配置、个人历史直达登录回跳、退出及停用后的跨标签页退出。重新生成 OpenAPI 类型后文件内容一致。阶段 8 从构建后的 `/react-preview/` 进入本机完整试用。
 - 2026-11-22 · 阶段 6。后端回归通过 27 个测试文件，含 8 项任务持久化专项测试。用本机 Docker PostgreSQL 验证迁移、重启、重复提交、并发上限、原配置重试、稳定文档 ID、PDF 状态及失败后的事务与文件一致性。宿主机 FastAPI 的实际 HTTP 验证确认从第 5 阶段迁移后可登录，重启后可读历史并重放提交。前端类型检查、构建、15 项 Vitest、17 项离线 Chrome 和旧版 73 项 Node 回归通过。阶段 7 从 `/api/session` 和本机账号管理接通浏览器登录与运维入口。
 - 2026-11-22 · 阶段 5。后端回归通过 26 个测试文件，含 Docker PostgreSQL 的 7 项账号与契约测试。宿主机 FastAPI 重启后仍可读取有效会话，退出后会话立即失效。前端检查通过，含 15 项 Vitest、15 项离线 Chrome 和旧版 73 项 Node 回归。`python -m scripts.export_openapi .runtime/openapi.json` 与 `npm run api:generate --prefix frontend` 可重复生成相同类型。阶段 6 从 `backend/migrations/0001_accounts.sql` 和 `backend/server.py` 中带所有者的内存任务记录接续。
 - 2026-11-21 · 阶段 4。生产构建、15 项前端单测、15 项离线 Chrome、73 项旧版 Node 回归和 31 项 FastAPI 测试通过。阶段 5 从后端响应模型、账号与会话及任务所有者校验开始。

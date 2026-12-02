@@ -84,6 +84,16 @@ class AnalysisHistory(BaseModel):
     history: list[HistoryItem]
 
 
+class OperatorTask(HistoryItem):
+    username: str
+    cleanup_pending: bool
+
+
+class OperatorTasks(BaseModel):
+    tasks: list[OperatorTask]
+    has_more: bool
+
+
 class AnalysisDeleted(BaseModel):
     status: Literal["deleted"]
     analysis_id: str

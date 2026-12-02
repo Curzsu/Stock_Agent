@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { getJson } from '../../shared/api/getJson';
 import type { components } from '../../shared/api/schema';
+import { historyKey, privateJson, usePrivateSession } from '../session/SessionContext';
 import styles from './HistoryPanel.module.css';
 
 type HistoryItem = components['schemas']['HistoryItem'];
@@ -31,10 +31,11 @@ function HistoryCard({ item }: { item: HistoryItem }) {
 }
 
 export function HistoryPanel({ standalone = false }: { standalone?: boolean }) {
+  const scope = usePrivateSession();
   const history = useQuery({
-    queryKey: ['history'],
+    queryKey: historyKey(scope.session.user_id),
     queryFn: async ({ signal }) => {
-      const data = await getJson<components['schemas']['AnalysisHistory']>('/api/history', signal);
+      const data = await privateJson<components['schemas']['AnalysisHistory']>(scope, '/api/history', { signal });
       return Array.isArray(data?.history) ? data.history.slice().reverse() : [];
     },
     retry: false,

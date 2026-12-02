@@ -109,9 +109,11 @@ python -m uvicorn backend.server:app --host 127.0.0.1 --port 8100
 
 若 `5432` 已被占用，设置 `POSTGRES_PORT` 并同步修改 `DATABASE_URL` 的端口。`create-user` 会提示设置试用账号的密码，每个账号创建一次即可。已完成数据库准备的终端也可以运行 [Windows 启动脚本](scripts/start_server.bat) 或 [Linux/macOS 启动脚本](scripts/start_server.sh)。
 
-浏览器可以打开旧首页和构建后的 React 预览进行视觉对照。通过 `POST /api/session` 登录后可以使用研究 API，浏览器登录页安排在第 7 阶段。 [本机预览入口](docs/frontend-migration-plan.md#阶段-1--独立入口)
+首次使用 React 工作台或更新前端代码后，在仓库根目录运行 `npm ci --prefix frontend` 和 `npm run build --prefix frontend`。打开 [React 工作台](http://127.0.0.1:8100/react-preview/) 并用试用账号登录。直接打开个人历史、任务或报告链接时，登录后会回到原页面。[旧版工作台](http://127.0.0.1:8100/) 可用于视觉对照。
 
-从首页打开「配置 API Key」，可在 A–E 页签分别保存 API Key、Base URL 和 Model。已有配置默认归入 A。点击「启用」后，新发起的研究使用所选配置。重试读取任务启动时的加密配置版本，历史记录会标明使用的配置。请保留 `FINEX_MODEL_CONFIG_KEY`，与数据库备份分开保管。可用 `python -m backend.accounts list-model-versions` 列出版本，用 `python -m backend.accounts revoke-model-version <版本ID>` 撤销指定版本。
+运维页以本机回环连接为访问凭据。可以创建或停用试用账号、查看各账号的任务，并删除已结束的任务及报告。停用账号会撤销该账号的全部会话。[本机运维页](http://127.0.0.1:8100/ops)
+
+在运维页的 A–E 页签可测试连接、保存 API Key、Base URL 和 Model。旧首页的「配置 API Key」入口仍可使用。已有配置默认归入 A。新研究使用当前启用的配置，重试读取任务启动时的加密配置版本。请保留 `FINEX_MODEL_CONFIG_KEY`，与数据库备份分开保管。可用 `python -m backend.accounts list-model-versions` 列出版本，用 `python -m backend.accounts revoke-model-version <版本ID>` 撤销指定版本。
 
 页面中的 API 配置仅允许通过本机 `localhost`、`127.0.0.1` 或 `[::1]` 修改。更换 Base URL 时需重新填写对应密钥。五套配置及启用状态保存在本机 `agents/.env` 中，请勿提交该文件。
 

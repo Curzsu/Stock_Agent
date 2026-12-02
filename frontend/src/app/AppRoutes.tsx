@@ -1,9 +1,13 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Link, Route, Routes, useLocation, useParams } from 'react-router';
 import { AnalysisForm } from '../features/analysis/AnalysisForm';
 import { WorkbenchPage } from '../features/analysis/WorkbenchPage';
 import { HistoryPanel } from '../features/history/HistoryPanel';
 import { MarketPanel } from '../features/market/MarketPanel';
+import { taskKey, usePrivateSession } from '../features/session/SessionContext';
+import { AccountActions, LoginPage, PrivateContent } from '../features/session/SessionPages';
+import accountStyles from '../features/session/Session.module.css';
 import { INTRO_LOCK_MS, usePageScroll } from './usePageScroll';
 import styles from './Preview.module.css';
 
@@ -13,8 +17,18 @@ const ReportPage = lazy(() => import('../features/reports/ReportPage'));
 function WorkbenchPreview() {
   const { id } = useParams<'id'>();
   const { state } = useLocation();
-  const submittedQuery = typeof state?.submittedQuery === 'string' ? state.submittedQuery : undefined;
+  const { session } = usePrivateSession();
+  const client = useQueryClient();
+  const submittedQuery = id && state?.freshSubmission === true
+    ? client.getQueryData<string>([...taskKey(session.user_id, id), 'submission']) : undefined;
   return id ? <WorkbenchPage key={id} id={id} submittedQuery={submittedQuery} /> : null;
+}
+
+function PrivateRoute({ children }: { children: ReactNode }) {
+  return <PrivateContent>
+    <header className={accountStyles.routeAccount}><AccountActions /></header>
+    {children}
+  </PrivateContent>;
 }
 
 function Opening() {
@@ -66,20 +80,22 @@ export function AppRoutes() {
                 <div className={styles.brand}><span>FX</span> FINEX</div>
                 <span className={styles.tagline}>金融分析智能体系统</span>
                 <a href={legacyHome}>打开 FINEX 工作台</a>
+                <AccountActions />
               </header>
               <div className={styles.heroContent}>
                 <h1><span>智能</span><span>金融分析</span></h1>
                 <p>输入股票代码或公司名称，获取多维度深度分析报告</p>
-                <AnalysisForm />
+                <PrivateContent anonymous="prompt"><AnalysisForm /></PrivateContent>
               </div>
             </section>
-            <HistoryPanel />
+            <PrivateContent anonymous="hide"><HistoryPanel /></PrivateContent>
             <MarketPanel variant="index" />
           </>
         )} />
-        <Route path="/app/analysis/:id" element={<WorkbenchPreview />} />
-        <Route path="/app/analysis/:id/report" element={<Suspense fallback={<p role="status">正在加载报告…</p>}><ReportPage /></Suspense>} />
-        <Route path="/app/history" element={<HistoryPanel standalone />} />
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/app/analysis/:id" element={<PrivateRoute><WorkbenchPreview /></PrivateRoute>} />
+        <Route path="/app/analysis/:id/report" element={<PrivateRoute><Suspense fallback={<p role="status">正在加载报告…</p>}><ReportPage /></Suspense></PrivateRoute>} />
+        <Route path="/app/history" element={<PrivateRoute><HistoryPanel standalone /></PrivateRoute>} />
         <Route path="*" element={(
           <>
             <h1>页面未找到</h1>

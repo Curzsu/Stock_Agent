@@ -21,6 +21,8 @@ async function mockMarket(page: Page) {
     if (url.pathname === '/api/market-kline') {
       const days = Number(url.searchParams.get('days'));
       await route.fulfill({ json: { ok: true, data: candles(Math.min(days, 360)) } });
+    } else if (url.pathname === '/api/session') {
+      await route.fulfill({ json: { user_id: 'fixture', username: 'alice', csrf_token: 'fixture-csrf' } });
     } else if (url.pathname === '/api/history') {
       await route.fulfill({ json: { history: [] } });
     } else if (url.pathname === '/api/status/fixture') {
@@ -126,6 +128,7 @@ test('workbench reads the task snapshot and caches stock periods without startin
 });
 
 test('index shows the upstream error instead of an empty chart', async ({ page }) => {
+  await mockMarket(page);
   await page.route('**/api/market-kline?*', (route) =>
     route.fulfill({ json: { ok: false, error: '指数查询超时' } }),
   );

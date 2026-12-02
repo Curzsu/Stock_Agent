@@ -31,6 +31,7 @@ class ReactPreviewTest(unittest.TestCase):
         html = self.build_preview()
         for path in (
             "/react-preview/",
+            "/react-preview/login",
             "/react-preview/app/history",
             "/react-preview/app/analysis/abc123",
             "/react-preview/app/analysis/abc123/report",
@@ -40,6 +41,13 @@ class ReactPreviewTest(unittest.TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.text, html)
                 self.assertEqual(response.headers["cache-control"], "no-cache")
+
+    def test_local_ops_uses_the_built_entry_without_caching(self):
+        html = self.build_preview()
+        response = self.client.get("/ops")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.text, html)
+        self.assertEqual(response.headers["cache-control"], "no-store")
 
     def test_hashed_asset_is_cached_and_unknown_urls_keep_404(self):
         self.build_preview()

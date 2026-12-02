@@ -5,8 +5,7 @@ export class HttpError extends Error {
   }
 }
 
-export async function requestJson<T = unknown>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, init);
+export async function readJson<T = unknown>(response: Response): Promise<T> {
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     const detail = body?.detail;
@@ -14,6 +13,10 @@ export async function requestJson<T = unknown>(path: string, init?: RequestInit)
     throw new HttpError(response.status, typeof message === 'string' ? message : `请求失败（HTTP ${response.status}）`);
   }
   return response.json();
+}
+
+export async function requestJson<T = unknown>(path: string, init?: RequestInit): Promise<T> {
+  return readJson<T>(await fetch(path, init));
 }
 
 export function getJson<T = unknown>(path: string, signal: AbortSignal) {

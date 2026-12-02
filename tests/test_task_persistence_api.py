@@ -121,6 +121,29 @@ class TestTaskPersistenceApi(unittest.TestCase):
                 self.assertEqual(server.run_analysis_workflow.await_count, 2)
                 self.assertEqual(manager.get("/api/health").status_code, 200)
 
+    def test_operator_lists_both_owners_and_uses_the_existing_task_deletion(self):
+        origin = {"Origin": ORIGIN}
+
+        async def fail_task(task_id, _query):
+            server.analysis_sessions[task_id].status = "error"
+
+        with TestClient(server.app, base_url=ORIGIN, client=("127.0.0.1", 50000)) as manager:
+            alice = self.browser("alice", manager)
+            bob = self.browser("bob", manager)
+            with patch.object(server, "run_analysis_workflow", fail_task):
+                alice_id = self.submit(alice, "alice-ops").json()["analysis_id"]
+                bob_id = self.submit(bob, "bob-ops").json()["analysis_id"]
+                self.wait_status(alice, alice_id, "error")
+                self.wait_status(bob, bob_id, "error")
+
+            tasks = manager.get("/api/ops/tasks").json()["tasks"]
+            self.assertEqual({(row["analysis_id"], row["username"]) for row in tasks},
+                             {(alice_id, "alice"), (bob_id, "bob")})
+            self.assertEqual(alice.delete(f"/api/history/{bob_id}").status_code, 404)
+            self.assertEqual(manager.delete(f"/api/ops/tasks/{bob_id}", headers=origin).status_code, 200)
+            self.assertEqual(bob.get(f"/api/status/{bob_id}").status_code, 404)
+            self.assertEqual(alice.get(f"/api/status/{alice_id}").status_code, 200)
+
     def test_restart_recovers_partials_keeps_pdf_and_retries_original_configuration(self):
         async def complete(task_id, query):
             task = server.analysis_sessions[task_id]

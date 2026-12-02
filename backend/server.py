@@ -29,7 +29,7 @@ sys.path.insert(0, str(project_root))
 sys.path.insert(0, str(project_root / "agents"))
 
 import asyncio
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
@@ -72,12 +72,15 @@ from src.utils.pdf_converter import derive_pdf_path, get_pdf_status, is_pdf_gene
 from src.utils.stock_extractor import extract_stock_info, COMPANY_CODE_MAP
 from src.utils.agent_output import require_analysis_text
 from backend.market_data import fetch_stock_market
-from backend.accounts import SESSION_ERRORS, ActiveSession, require_session, require_session_write, router as session_router
+from backend.accounts import (
+    SESSION_ERRORS, ActiveSession, CreateUserRequest, OperatorUser, create_operator_user, disable_operator_user,
+    list_operator_users, require_same_origin, require_session, require_session_write, router as session_router,
+)
 from backend.tasks import ACTIVE_STATUSES, RunnerReplaced, TaskDatabaseError, TaskStore
 from backend.api_models import (
     AnalysisCreated, AnalysisDeleted, AnalysisHistory, AnalysisPartial, AnalysisReport,
     AnalysisRetry, AnalysisStatusResponse, ApiError, IndexMarketResponse, MarketError,
-    PdfError, StockMarketResponse,
+    OperatorTasks, PdfError, StockMarketResponse,
 )
 
 # Import MCP cleanup function
@@ -163,6 +166,7 @@ async def mark_private_responses(request: Request, call_next):
     path = request.url.path
     if path in {"/api/session", "/api/analyze", "/api/history"} or path.startswith((
         "/api/status/", "/api/analysis/", "/api/result/", "/api/report-pdf/", "/api/history/",
+        "/api/ops/", "/api/config",
     )):
         response.headers["Cache-Control"] = "no-store"
     return response
@@ -172,6 +176,9 @@ async def mark_private_responses(request: Request, call_next):
 async def validate_request_response(request: Request, exc: RequestValidationError):
     if request.url.path == "/api/session" and request.method == "POST":
         return JSONResponse({"detail": "用户名或密码格式无效"}, status_code=422)
+    if request.url.path == "/api/ops/users" and request.method == "POST":
+        return JSONResponse({"detail": "用户名须为 1–64 位字母、数字、点、下划线或连字符，密码须为 12–256 个字符"},
+                            status_code=422)
     return await request_validation_exception_handler(request, exc)
 
 
@@ -484,6 +491,12 @@ def require_local_config_access(request: Request) -> None:
 def require_local_history_access(request: Request) -> None:
     """Only the local operator may permanently delete generated reports."""
     require_local_page_access(request, "删除研报仅允许通过本机页面操作")
+
+
+def require_local_ops(request: Request) -> None:
+    require_local_page_access(request, "运维仅允许通过本机页面操作")
+    if request.method != "GET":
+        require_same_origin(request)
 
 
 def require_local_page_access(request: Request, message: str) -> None:
@@ -1239,9 +1252,59 @@ def delete_memory_analysis(session: AnalysisStatus):
 
     del analysis_sessions[session.analysis_id]
 
+
+LOCAL_OPS = [Depends(require_local_ops)]
+
+
+@app.get("/api/ops/users", dependencies=LOCAL_OPS, response_model=list[OperatorUser])
+def get_ops_users():
+    return list_operator_users()
+
+
+@app.post("/api/ops/users", dependencies=LOCAL_OPS, response_model=OperatorUser, status_code=201)
+def add_ops_user(credentials: CreateUserRequest):
+    return create_operator_user(credentials)
+
+
+@app.delete("/api/ops/users/{user_id}", dependencies=LOCAL_OPS, status_code=204)
+def disable_ops_user(user_id: UUID):
+    disable_operator_user(user_id)
+
+
+@app.get("/api/ops/tasks", dependencies=LOCAL_OPS, response_model=OperatorTasks)
+async def get_ops_tasks(store: TaskStorage, offset: Annotated[int, Query(ge=0)] = 0):
+    limit = 50
+    rows = await task_db_call(store.operator_tasks, offset, limit + 1)
+    return {"tasks": rows[:limit], "has_more": len(rows) > limit}
+
+
+@app.delete("/api/ops/tasks/{analysis_id}", dependencies=LOCAL_OPS, response_model=AnalysisDeleted)
+async def delete_ops_task(analysis_id: str, store: TaskStorage):
+    owner = await task_db_call(store.operator_task_owner, analysis_id)
+    await task_db_call(store.delete, owner, analysis_id, require_idle_report_files, delete_task_directory)
+    return {"status": "deleted", "analysis_id": analysis_id, "message": "研报已成功删除"}
+
+
 ProfileId = Literal["A", "B", "C", "D", "E"]
 PROFILE_IDS = ("A", "B", "C", "D", "E")
 CONFIG_FIELDS = ApiSettings._fields
+
+
+class ApiProfileView(BaseModel):
+    has_api_key: bool
+    base_url: str
+    model: str
+
+
+class ApiProfilesView(BaseModel):
+    active_profile: ProfileId
+    profiles: dict[ProfileId, ApiProfileView]
+
+
+class ApiProfileTest(BaseModel):
+    ok: bool
+    message: str | None = None
+    error: str | None = None
 
 
 def active_profile() -> ProfileId:
@@ -1315,12 +1378,12 @@ async def update_api_config(config: ApiConfigRequest):
     return {"status": "ok", "message": "配置已更新", **config_view(profiles[active])}
 
 
-@app.get("/api/config/profiles", dependencies=[Depends(require_local_config_access)])
+@app.get("/api/config/profiles", dependencies=[Depends(require_local_config_access)], response_model=ApiProfilesView)
 async def get_api_profiles():
     return profiles_view(read_profiles())
 
 
-@app.put("/api/config/profiles/{profile}", dependencies=[Depends(require_local_config_access)])
+@app.put("/api/config/profiles/{profile}", dependencies=[Depends(require_local_config_access)], response_model=ApiProfilesView)
 async def save_api_profile(profile: ProfileId, config: ApiConfigRequest, activate: bool = False):
     active = profile if activate else active_profile()
     profiles = read_profiles()
@@ -1336,7 +1399,8 @@ async def test_api_config_connectivity(config: Optional[ApiConfigRequest] = None
     return await test_api_settings(merge_api_config(config or ApiConfigRequest(), current_api_settings()))
 
 
-@app.post("/api/config/profiles/{profile}/test", dependencies=[Depends(require_local_config_access)])
+@app.post("/api/config/profiles/{profile}/test", dependencies=[Depends(require_local_config_access)],
+          response_model=ApiProfileTest, response_model_exclude_unset=True)
 async def test_api_profile(profile: ProfileId, config: Optional[ApiConfigRequest] = None):
     return await test_api_settings(merge_api_config(config or ApiConfigRequest(), read_profiles()[profile]))
 
@@ -1472,15 +1536,25 @@ def require_local_preview(request: Request) -> None:
 
 
 @app.get("/react-preview/", include_in_schema=False)
+@app.get("/react-preview/login", include_in_schema=False)
 @app.get("/react-preview/app/history", include_in_schema=False)
 @app.get("/react-preview/app/analysis/{analysis_id}", include_in_schema=False)
 @app.get("/react-preview/app/analysis/{analysis_id}/report", include_in_schema=False)
 async def serve_react_preview(request: Request):
     require_local_preview(request)
+    return react_entry()
+
+
+@app.get("/ops", dependencies=LOCAL_OPS, include_in_schema=False)
+async def serve_ops():
+    return react_entry("no-store")
+
+
+def react_entry(cache_control: str = "no-cache"):
     entry = react_dist_dir / "index.html"
     if not entry.is_file():
         raise HTTPException(status_code=404, detail="React preview has not been built")
-    return FileResponse(entry, media_type="text/html", headers={"Cache-Control": "no-cache"})
+    return FileResponse(entry, media_type="text/html", headers={"Cache-Control": cache_control})
 
 
 @app.get("/react-preview/assets/{asset_name}", include_in_schema=False)

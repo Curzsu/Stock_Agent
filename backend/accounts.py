@@ -8,6 +8,7 @@ import re
 import secrets
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from getpass import getpass
 from ipaddress import ip_address
 from pathlib import Path
@@ -43,6 +44,17 @@ class SessionResponse(BaseModel):
     user_id: UUID
     username: str
     csrf_token: str
+    expires_at: datetime
+
+
+class CreateUserRequest(LoginRequest):
+    password: SecretStr = Field(min_length=12, max_length=256)
+
+
+class OperatorUser(BaseModel):
+    user_id: UUID
+    username: str
+    is_active: bool
 
 
 @dataclass(frozen=True)
@@ -50,10 +62,12 @@ class ActiveSession:
     user_id: UUID
     username: str
     token: str
+    expires_at: datetime
 
     def public(self) -> SessionResponse:
         csrf_token = hmac.digest(self.token.encode("ascii"), b"finex csrf v1", "sha256").hex()
-        return SessionResponse(user_id=self.user_id, username=self.username, csrf_token=csrf_token)
+        return SessionResponse(user_id=self.user_id, username=self.username, csrf_token=csrf_token,
+                               expires_at=self.expires_at)
 
 
 def connect(database_url: str):
@@ -77,10 +91,17 @@ def create_user(database_url: str, username: str, password: str) -> None:
     if not 12 <= len(password) <= 256:
         raise ValueError("密码须为 12–256 个字符")
     with connect(database_url) as conn:
-        conn.execute(
-            "INSERT INTO users (id, username, password_hash) VALUES (%s, %s, %s)",
-            (uuid4(), username.lower(), passwords.hash(password)),
-        )
+        insert_user(conn, username, password)
+
+
+def insert_user(conn, username: str, password: str) -> OperatorUser:
+    user_id = uuid4()
+    username = username.lower()
+    conn.execute(
+        "INSERT INTO users (id, username, password_hash) VALUES (%s, %s, %s)",
+        (user_id, username, passwords.hash(password)),
+    )
+    return OperatorUser(user_id=user_id, username=username, is_active=True)
 
 
 @contextmanager
@@ -93,6 +114,28 @@ def account_db():
             yield conn
     except psycopg.Error as exc:
         raise HTTPException(503, "会话数据库暂不可用") from exc
+
+
+def list_operator_users() -> list[OperatorUser]:
+    with account_db() as conn:
+        return [OperatorUser(user_id=user_id, username=name, is_active=active) for user_id, name, active in
+                conn.execute("SELECT id, username, is_active FROM users ORDER BY username")]
+
+
+def create_operator_user(credentials: CreateUserRequest) -> OperatorUser:
+    with account_db() as conn:
+        try:
+            return insert_user(conn, credentials.username, credentials.password.get_secret_value())
+        except psycopg.errors.UniqueViolation as exc:
+            raise HTTPException(409, "用户名已存在") from exc
+
+
+def disable_operator_user(user_id: UUID) -> None:
+    with account_db() as conn:
+        updated = conn.execute("UPDATE users SET is_active = FALSE WHERE id = %s", (user_id,))
+        if updated.rowcount != 1:
+            raise HTTPException(404, "账号不存在")
+        conn.execute("DELETE FROM sessions WHERE user_id = %s", (user_id,))
 
 
 def token_hash(token: str) -> str:
@@ -122,13 +165,19 @@ def require_session(request: Request, token: str | None = Security(session_cooki
         raise HTTPException(401, "请登录")
     with account_db() as conn:
         row = conn.execute(
-            """SELECT users.id, users.username FROM sessions JOIN users ON users.id = sessions.user_id
+            """SELECT users.id, users.username, sessions.expires_at FROM sessions JOIN users ON users.id = sessions.user_id
                WHERE sessions.token_hash = %s AND sessions.expires_at > now() AND users.is_active""",
             (token_hash(token),),
         ).fetchone()
     if row is None:
         raise HTTPException(401, "请登录")
-    return ActiveSession(row[0], row[1], token)
+    session = ActiveSession(row[0], row[1], token, row[2])
+    expected_session = request.headers.get("X-FINEX-Session")
+    if expected_session is not None and not hmac.compare_digest(
+        expected_session.encode(), session.public().csrf_token.encode(),
+    ):
+        raise HTTPException(401, "请登录")
+    return session
 
 
 def require_session_write(
@@ -148,7 +197,7 @@ def login(credentials: LoginRequest, request: Request, response: Response) -> Se
     require_same_origin(request)
     with account_db() as conn:
         user = conn.execute(
-            "SELECT id, username, password_hash FROM users WHERE username = %s AND is_active",
+            "SELECT id, username, password_hash FROM users WHERE username = %s AND is_active FOR SHARE",
             (credentials.username.lower(),),
         ).fetchone()
         valid = passwords.verify(credentials.password.get_secret_value(), user[2] if user else dummy_hash)
@@ -159,12 +208,13 @@ def login(credentials: LoginRequest, request: Request, response: Response) -> Se
             conn.execute("DELETE FROM sessions WHERE token_hash = %s", (token_hash(old_token),))
         conn.execute("DELETE FROM sessions WHERE expires_at <= now()")
         token = secrets.token_urlsafe(32)
-        conn.execute(
-            "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (%s, %s, now() + %s * interval '1 second')",
+        expires_at, = conn.execute(
+            """INSERT INTO sessions (token_hash, user_id, expires_at)
+               VALUES (%s, %s, now() + %s * interval '1 second') RETURNING expires_at""",
             (token_hash(token), user[0], SESSION_SECONDS),
-        )
+        ).fetchone()
     response.set_cookie(COOKIE_NAME, token, max_age=SESSION_SECONDS, httponly=True, secure=secure, samesite="lax")
-    return ActiveSession(user[0], user[1], token).public()
+    return ActiveSession(user[0], user[1], token, expires_at).public()
 
 
 @router.get("", response_model=SessionResponse, responses=SESSION_ERRORS)

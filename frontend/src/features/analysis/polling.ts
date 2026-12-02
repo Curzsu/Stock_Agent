@@ -9,11 +9,12 @@ export const POLL_LIMIT_MS = 30 * 60 * 1000;
 export type PollEvent =
   | { type: 'status'; snapshot: AnalysisSnapshot }
   | { type: 'error'; message: string; fatal: boolean }
+  | { type: 'unauthorized' }
   | { type: 'timeout' };
 
-export type PollCommand = { type: 'start'; id: string; deadline: number } | { type: 'refresh' };
+export type PollCommand = { type: 'start'; id: string; deadline: number; sessionToken: string } | { type: 'refresh' };
 
-export function startStatusPolling(id: string, deadline: number, receive: (event: PollEvent) => void) {
+export function startStatusPolling(id: string, deadline: number, receive: (event: PollEvent) => void, sessionToken?: string) {
   let stopped = false;
   let attempt: AbortController | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -42,13 +43,18 @@ export function startStatusPolling(id: string, deadline: number, receive: (event
     attempt = controller;
     requestTimer = setTimeout(() => controller.abort(), REQUEST_LIMIT_MS);
     try {
-      const snapshot = await getAnalysisStatus(id, controller.signal);
+      const snapshot = await getAnalysisStatus(id, controller.signal, sessionToken);
       if (stopped) return;
       if (isTerminalStatus(snapshot)) stop();
       receive({ type: 'status', snapshot });
     } catch (error) {
       if (stopped) return;
-      const fatal = error instanceof HttpError && [401, 403, 404].includes(error.status);
+      if (error instanceof HttpError && error.status === 401) {
+        stop();
+        receive({ type: 'unauthorized' });
+        return;
+      }
+      const fatal = error instanceof HttpError && [403, 404].includes(error.status);
       if (fatal) stop();
       receive({
         type: 'error',

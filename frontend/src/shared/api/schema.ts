@@ -226,6 +226,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Ops Users */
+        get: operations["get_ops_users_api_ops_users_get"];
+        put?: never;
+        /** Add Ops User */
+        post: operations["add_ops_user_api_ops_users_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/users/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Disable Ops User */
+        delete: operations["disable_ops_user_api_ops_users__user_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Ops Tasks */
+        get: operations["get_ops_tasks_api_ops_tasks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/tasks/{analysis_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Ops Task */
+        delete: operations["delete_ops_task_api_ops_tasks__analysis_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/config": {
         parameters: {
             query?: never;
@@ -599,6 +668,46 @@ export interface components {
             /** Detail */
             detail: string;
         };
+        /** ApiProfileTest */
+        ApiProfileTest: {
+            /** Ok */
+            ok: boolean;
+            /** Message */
+            message?: string | null;
+            /** Error */
+            error?: string | null;
+        };
+        /** ApiProfileView */
+        ApiProfileView: {
+            /** Has Api Key */
+            has_api_key: boolean;
+            /** Base Url */
+            base_url: string;
+            /** Model */
+            model: string;
+        };
+        /** ApiProfilesView */
+        ApiProfilesView: {
+            /**
+             * Active Profile
+             * @enum {string}
+             */
+            active_profile: "A" | "B" | "C" | "D" | "E";
+            /** Profiles */
+            profiles: {
+                [key: string]: components["schemas"]["ApiProfileView"];
+            };
+        };
+        /** CreateUserRequest */
+        CreateUserRequest: {
+            /** Username */
+            username: string;
+            /**
+             * Password
+             * Format: password
+             */
+            password: string;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -693,6 +802,47 @@ export interface components {
             /** Pb Mrq */
             pb_mrq?: number | null;
         };
+        /** OperatorTask */
+        OperatorTask: {
+            /** Analysis Id */
+            analysis_id: string;
+            /** Company Name */
+            company_name: string;
+            /** Stock Code */
+            stock_code: string;
+            /** Analysis Date */
+            analysis_date: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "running" | "completed" | "degraded" | "error" | "interrupted";
+            /** Api Profile */
+            api_profile: string | null;
+            /** Username */
+            username: string;
+            /** Cleanup Pending */
+            cleanup_pending: boolean;
+        };
+        /** OperatorTasks */
+        OperatorTasks: {
+            /** Tasks */
+            tasks: components["schemas"]["OperatorTask"][];
+            /** Has More */
+            has_more: boolean;
+        };
+        /** OperatorUser */
+        OperatorUser: {
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+            /** Username */
+            username: string;
+            /** Is Active */
+            is_active: boolean;
+        };
         /** PdfError */
         PdfError: {
             /** Detail */
@@ -719,6 +869,11 @@ export interface components {
             username: string;
             /** Csrf Token */
             csrf_token: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
         };
         /** StockCandle */
         StockCandle: {
@@ -1707,6 +1862,150 @@ export interface operations {
             };
         };
     };
+    get_ops_users_api_ops_users_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorUser"][];
+                };
+            };
+        };
+    };
+    add_ops_user_api_ops_users_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateUserRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorUser"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disable_ops_user_api_ops_users__user_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_ops_tasks_api_ops_tasks_get: {
+        parameters: {
+            query?: {
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorTasks"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_ops_task_api_ops_tasks__analysis_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                analysis_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisDeleted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_api_config_api_config_get: {
         parameters: {
             query?: never;
@@ -1775,7 +2074,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ApiProfilesView"];
                 };
             };
         };
@@ -1803,7 +2102,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ApiProfilesView"];
                 };
             };
             /** @description Validation Error */
@@ -1871,7 +2170,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ApiProfileTest"];
                 };
             };
             /** @description Validation Error */

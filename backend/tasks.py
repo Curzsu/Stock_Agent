@@ -198,6 +198,28 @@ class TaskStore:
             """, (owner_id,)).fetchall()
             return list(reversed(rows))
 
+    def operator_tasks(self, offset: int, limit: int):
+        with self.transaction() as conn:
+            return conn.execute("""
+                SELECT t.id AS analysis_id, u.username, t.status, t.cleanup_pending,
+                       t.snapshot->>'api_profile' AS api_profile,
+                       COALESCE(NULLIF(t.snapshot#>>'{result,company_name}', ''),
+                                NULLIF(t.snapshot->>'company_name', ''), t.query) AS company_name,
+                       COALESCE(t.snapshot#>>'{result,stock_code}', '') AS stock_code,
+                       COALESCE(NULLIF(t.snapshot#>>'{result,analysis_date}', ''),
+                                t.snapshot->>'start_time', t.created_at::text) AS analysis_date
+                FROM analysis_tasks AS t JOIN users AS u ON u.id = t.owner_id
+                WHERE t.deleted_at IS NULL OR t.cleanup_pending
+                ORDER BY t.created_at DESC, t.id DESC LIMIT %s OFFSET %s
+            """, (limit, offset)).fetchall()
+
+    def operator_task_owner(self, task_id):
+        with self.transaction() as conn:
+            row = conn.execute("SELECT owner_id FROM analysis_tasks WHERE id = %s", (task_id,)).fetchone()
+            if row is None:
+                raise HTTPException(404, "Analysis not found")
+            return row["owner_id"]
+
     def retry(self, owner_id, task_id, prepare):
         with self.transaction() as conn:
             self._admission_lock(conn)

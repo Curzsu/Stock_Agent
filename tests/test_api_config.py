@@ -15,6 +15,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from unittest.mock import patch, MagicMock, AsyncMock
 from uuid import uuid4
 
@@ -168,7 +169,7 @@ class TestPostApiConfig(unittest.TestCase):
     def test_running_analysis_keeps_original_provider_when_profile_changes(self):
         from src.utils.api_settings import current_api_settings
 
-        principal = self.server.ActiveSession(uuid4(), "fixture", "offline-session")
+        principal = self.server.ActiveSession(uuid4(), "fixture", "offline-session", datetime.now(timezone.utc))
 
         async def scenario():
             entered = asyncio.Event()

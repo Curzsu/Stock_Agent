@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
+import { usePrivateSession } from '../session/SessionContext';
 import { analysisPartialQuery } from './partialQuery';
 import { POLL_LIMIT_MS, startStatusPolling, type PollCommand, type PollEvent } from './polling';
 import { isTerminalStatus, type AnalysisSnapshot } from './progress';
@@ -23,18 +24,20 @@ function notifyCompletion(id: string, snapshot: AnalysisSnapshot) {
 }
 
 export function useAnalysisProgress(id: string, submitted = false) {
+  const scope = usePrivateSession();
+  const { user_id: userId, csrf_token: sessionToken } = scope.session;
   const client = useQueryClient();
   const { data: snapshot } = useQuery({
-    queryKey: analysisStatusKey(id),
-    queryFn: ({ signal }) => getAnalysisStatus(id, signal),
+    queryKey: analysisStatusKey(userId, id),
+    queryFn: ({ signal }) => getAnalysisStatus(id, AbortSignal.any([signal, scope.signal]), sessionToken),
     enabled: false,
   });
-  const partial = useQuery(analysisPartialQuery(id, snapshot));
-  const [issue, setIssue] = useState<Exclude<PollEvent, { type: 'status' }>>();
+  const partial = useQuery(analysisPartialQuery(scope, id, snapshot));
+  const [issue, setIssue] = useState<Extract<PollEvent, { type: 'error' | 'timeout' }>>();
   const [refreshCycle, setRefreshCycle] = useState(0);
 
   useEffect(() => {
-    const key = analysisStatusKey(id);
+    const key = analysisStatusKey(userId, id);
     const deadline = Date.now() + POLL_LIMIT_MS;
     let active = true;
     let ended = false;
@@ -50,7 +53,11 @@ export function useAnalysisProgress(id: string, submitted = false) {
     }
 
     function receive(event: PollEvent) {
-      if (!active || ended) return;
+      if (!active || ended || scope.signal.aborted) return;
+      if (event.type === 'unauthorized') {
+        scope.invalidate();
+        return;
+      }
       if (event.type === 'status') {
         setIssue(undefined);
         const status = event.snapshot;
@@ -73,7 +80,7 @@ export function useAnalysisProgress(id: string, submitted = false) {
 
     function startFallback() {
       stop();
-      if (active && !ended) fallback = startStatusPolling(id, deadline, receive);
+      if (active && !ended && !scope.signal.aborted) fallback = startStatusPolling(id, deadline, receive, sessionToken);
     }
 
     function refreshVisible() {
@@ -84,7 +91,7 @@ export function useAnalysisProgress(id: string, submitted = false) {
 
     // Strict Mode can clean up the first effect before opening a transport.
     queueMicrotask(() => {
-      if (!active) return;
+      if (!active || scope.signal.aborted) return;
       try {
         const current = new Worker(new URL('./status.worker.ts', import.meta.url), { type: 'module' });
         worker = current;
@@ -94,19 +101,21 @@ export function useAnalysisProgress(id: string, submitted = false) {
         const failed = () => { if (worker === current) startFallback(); };
         current.onerror = failed;
         current.onmessageerror = failed;
-        current.postMessage({ type: 'start', id, deadline } satisfies PollCommand);
+        current.postMessage({ type: 'start', id, deadline, sessionToken } satisfies PollCommand);
       } catch {
         startFallback();
       }
     });
     document.addEventListener('visibilitychange', refreshVisible);
+    scope.signal.addEventListener('abort', stop, { once: true });
 
     return () => {
       active = false;
       stop();
+      scope.signal.removeEventListener('abort', stop);
       document.removeEventListener('visibilitychange', refreshVisible);
     };
-  }, [id, submitted, client, refreshCycle]);
+  }, [id, submitted, client, refreshCycle, scope, sessionToken, userId]);
 
   return { snapshot, partial, issue, refresh: () => setRefreshCycle((current) => current + 1) };
 }

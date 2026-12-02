@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { AGENTS, type Agent } from '../analysis/progress';
 import { PARTIAL_KEYS } from '../analysis/partialQuery';
+import { fetchPrivate, usePrivateSession } from '../session/SessionContext';
 import { dimensionTitles, pdfStatusQuery, pdfUrl, reportQuery } from './reportQueries';
 import { ReportMarkdown } from './ReportMarkdown';
 import styles from './ReportPage.module.css';
@@ -17,7 +18,8 @@ function pdfFilename(response: Response) {
 }
 
 function PdfDownload({ id }: { id: string }) {
-  const pdf = useQuery(pdfStatusQuery(id));
+  const scope = usePrivateSession();
+  const pdf = useQuery(pdfStatusQuery(scope, id));
   const request = useRef<AbortController | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
@@ -30,13 +32,13 @@ function PdfDownload({ id }: { id: string }) {
     setDownloading(true);
     setError('');
     try {
-      const response = await fetch(pdfUrl(id), { signal: controller.signal, cache: 'no-store' });
+      const response = await fetchPrivate(scope, pdfUrl(id), { signal: controller.signal });
       if (!response.ok || !response.headers.get('Content-Type')?.includes('application/pdf')) {
         await response.body?.cancel();
         throw new Error('PDF 下载暂不可用，请稍后重试。');
       }
       const file = await response.blob();
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || scope.signal.aborted) return;
       const downloadUrl = URL.createObjectURL(file);
       const link = document.createElement('a');
       link.href = downloadUrl;
@@ -46,10 +48,10 @@ function PdfDownload({ id }: { id: string }) {
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
     } catch (failure) {
-      if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'PDF 下载失败');
+      if (!controller.signal.aborted && !scope.signal.aborted) setError(failure instanceof Error ? failure.message : 'PDF 下载失败');
     } finally {
       request.current = null;
-      if (!controller.signal.aborted) setDownloading(false);
+      if (!controller.signal.aborted && !scope.signal.aborted) setDownloading(false);
     }
   }
 
@@ -70,7 +72,7 @@ function PdfDownload({ id }: { id: string }) {
 }
 
 function Report({ id }: { id: string }) {
-  const report = useQuery(reportQuery(id));
+  const report = useQuery(reportQuery(usePrivateSession(), id));
   const analysisPath = `/app/analysis/${encodeURIComponent(id)}`;
   if (report.isPending || report.error || !report.data) {
     return (

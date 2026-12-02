@@ -5,6 +5,7 @@ import json
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
@@ -23,7 +24,7 @@ from src.utils import pdf_converter
 class TestAnalysisSessionApi(unittest.TestCase):
     def setUp(self):
         server.analysis_sessions.clear()
-        principal = server.ActiveSession(uuid4(), "fixture", "offline-session")
+        principal = server.ActiveSession(uuid4(), "fixture", "offline-session", datetime.now(timezone.utc))
         patcher = patch.dict(server.app.dependency_overrides, {
             server.require_session: lambda: principal, server.get_task_store: lambda: None,
         })

@@ -118,6 +118,37 @@ class TestPostgresAccounts(unittest.TestCase):
         self.assertEqual(response.status_code, 401)
         self.assertEqual(self.alice.get("/api/session").status_code, 401)
 
+    def test_private_reads_reject_a_browser_request_bound_to_a_replaced_session(self):
+        old_headers = self.login(self.alice, "alice")
+        self.login(self.alice, "bob")
+        stale = self.alice.get("/api/history", headers={"X-FINEX-Session": old_headers["X-CSRF-Token"]})
+        self.assertEqual(stale.status_code, 401)
+        self.assertEqual(self.alice.get("/api/history").status_code, 200)
+
+    def test_operator_can_create_and_disable_an_account_and_revoke_all_its_sessions(self):
+        created = self.alice.post("/api/ops/users", headers=ORIGIN, json={
+            "username": "Ops-Example", "password": "ops-example-example-password",
+        })
+        self.assertEqual(created.status_code, 201, created.text)
+        user = created.json()
+        self.assertEqual(user["username"], "ops-example")
+        self.assertNotIn("password", created.text)
+        users = self.alice.get("/api/ops/users").json()
+        self.assertIn(user, users)
+        self.login(self.alice, "ops-example")
+        self.login(self.bob, "ops-example")
+        disabled = self.alice.delete(f"/api/ops/users/{user['user_id']}", headers=ORIGIN)
+        self.assertEqual(disabled.status_code, 204, disabled.text)
+        for browser in (self.alice, self.bob):
+            self.assertEqual(browser.get("/api/session").status_code, 401)
+            self.assertEqual(browser.post("/api/session", headers=ORIGIN, json={
+                "username": "ops-example", "password": "ops-example-example-password",
+            }).status_code, 401)
+        with psycopg.connect(self.database_url) as conn:
+            self.assertFalse(conn.execute(
+                "SELECT 1 FROM sessions WHERE user_id = %s", (user["user_id"],),
+            ).fetchone())
+
     def test_https_sets_secure_cookie_and_remote_http_cannot_log_in(self):
         credentials = {"username": "alice", "password": "alice-example-password"}
         for origin, expected_status in (("https://finex.test", 200), ("http://finex.test", 403)):
