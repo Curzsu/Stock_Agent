@@ -182,24 +182,67 @@ test('discards late status from a previous task and stops waiting at 30 minutes'
   await expect(page.getByText('迟到的旧任务')).toHaveCount(0);
 });
 
-test('keeps the original inertial wheel behavior and supports reduced motion', async ({ page }) => {
+test('the first wheel event keeps its momentum as soon as the opening unlocks', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await mockApi(page, (route) => route.fulfill({ status: 404, json: {} }));
+  await page.addInitScript(() => {
+    let wasLocked = false;
+    const observer = new MutationObserver(() => {
+      const root = document.documentElement;
+      if (root.classList.contains('lenis-stopped')) wasLocked = true;
+      if (!wasLocked || !root.classList.contains('lenis') || root.classList.contains('lenis-stopped')) return;
+      observer.disconnect();
+      root.dataset.testFirstWheel = 'sent';
+      document.body.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true }));
+    });
+    observer.observe(document, { subtree: true, attributeFilter: ['class'] });
+  });
+  await page.goto('/react-preview/');
+  await expect(page.locator('html')).toHaveAttribute('data-test-first-wheel', 'sent');
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThanOrEqual(118);
+});
+
+test('a wheel notch keeps the legacy distance and glide in either direction', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await mockApi(page, (route) => route.fulfill({ status: 404, json: {} }));
   await page.goto('/react-preview/');
   await expect(page.locator('html')).toHaveClass(/lenis-stopped/);
   await expect(page.locator('html')).not.toHaveClass(/lenis-stopped/);
   await page.mouse.move(24, 250);
-  await page.mouse.wheel(0, 400);
-  const positions = await page.evaluate(async () => {
-    const scrolls = [];
-    for (let frame = 0; frame < 10; frame += 1) {
-      await new Promise(requestAnimationFrame);
-      scrolls.push(window.scrollY);
-    }
-    return scrolls;
-  });
-  expect(positions.at(-1)).toBeGreaterThan(positions[0]);
+  for (const direction of [1, -1]) {
+    const from = await page.evaluate(() => window.scrollY);
+    await page.mouse.wheel(0, direction * 120);
+    const [early, middle, end] = await page.evaluate(() => Promise.all(
+      [100, 320, 1400].map((delay) => new Promise<number>((resolve) => {
+        window.setTimeout(() => resolve(window.scrollY), delay);
+      })),
+    ));
+    const travelled = (position: number) => (position - from) * direction;
+    expect(travelled(early)).toBeGreaterThan(12);
+    expect(travelled(middle)).toBeGreaterThan(travelled(early));
+    expect(travelled(end)).toBeGreaterThanOrEqual(118);
+    expect(travelled(end)).toBeLessThanOrEqual(122);
+    expect(travelled(end) - travelled(middle)).toBeGreaterThan(5);
+    expect(travelled(end) - travelled(middle)).toBeLessThan(30);
+  }
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(page.locator('html')).not.toHaveClass(/\blenis\b/);
   await expect(page.getByRole('textbox')).toBeVisible();
+});
+
+test('the page can remember an explicit scroll preference when the browser reduces motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await mockApi(page, (route) => route.fulfill({ status: 404, json: {} }));
+  await page.goto('/react-preview/');
+  const toggle = page.getByRole('switch', { name: '惯性滚动' });
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await expect(page.locator('html')).not.toHaveClass(/\blenis\b/);
+  await toggle.click();
+  await expect(page.locator('html')).toHaveClass(/\blenis\b/);
+  await page.reload();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('html')).toHaveClass(/\blenis\b/);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await expect(page.locator('html')).not.toHaveClass(/\blenis\b/);
 });

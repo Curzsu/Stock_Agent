@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import type { components } from '../../shared/api/schema';
+import { useScrollReveal } from '../../shared/ui/useScrollReveal';
 import { historyKey, privateJson, usePrivateSession } from '../session/SessionContext';
 import styles from './HistoryPanel.module.css';
 
@@ -11,11 +12,11 @@ const labels = {
   pending: '等待中', running: '分析中', completed: '已完成', degraded: '部分完成', error: '出错', interrupted: '已中断',
 };
 
-function HistoryCard({ item }: { item: HistoryItem }) {
+function HistoryCard({ item, delay }: { item: HistoryItem; delay?: number }) {
   const report = item.status === 'completed' || item.status === 'degraded';
   const path = `/app/analysis/${encodeURIComponent(item.analysis_id)}${report ? '/report' : ''}`;
   return (
-    <li className={styles.card}>
+    <li className={styles.card} style={delay === undefined ? undefined : { animationDelay: `${delay}ms` }}>
       <Link to={path} data-status={item.status}>
         <div className={styles.cardHeading}>
           <div>
@@ -30,7 +31,7 @@ function HistoryCard({ item }: { item: HistoryItem }) {
   );
 }
 
-export function HistoryPanel({ standalone = false }: { standalone?: boolean }) {
+export function HistoryPanel({ standalone = false, reveal = false }: { standalone?: boolean; reveal?: boolean }) {
   const scope = usePrivateSession();
   const history = useQuery({
     queryKey: historyKey(scope.session.user_id),
@@ -41,11 +42,14 @@ export function HistoryPanel({ standalone = false }: { standalone?: boolean }) {
     retry: false,
   });
   const items = history.data;
-  const grid = useRef<HTMLUListElement>(null);
+  const [heading, setHeading] = useState<HTMLElement | null>(null);
+  const [grid, setGrid] = useState<HTMLUListElement | null>(null);
   const [controls, setControls] = useState({ previous: false, next: false });
+  useScrollReveal(heading, reveal && !standalone);
+  useScrollReveal(grid, reveal && !standalone, .85);
 
   useEffect(() => {
-    const list = grid.current;
+    const list = grid;
     if (!list || standalone) return;
     const update = () => setControls({
       previous: list.scrollLeft > 1,
@@ -56,10 +60,10 @@ export function HistoryPanel({ standalone = false }: { standalone?: boolean }) {
     observer.observe(list);
     list.addEventListener('scroll', update, { passive: true });
     return () => { observer.disconnect(); list.removeEventListener('scroll', update); };
-  }, [items, standalone]);
+  }, [grid, items, standalone]);
 
   function scroll(direction: number) {
-    const list = grid.current;
+    const list = grid;
     const card = list?.firstElementChild;
     if (!list || !card) return;
     const gap = Number.parseFloat(getComputedStyle(list).columnGap) || 0;
@@ -73,7 +77,7 @@ export function HistoryPanel({ standalone = false }: { standalone?: boolean }) {
   return (
     <section className={styles.section} aria-label="历史报告">
       <div className={styles.container}>
-        <header className={styles.header}>
+        <header ref={setHeading} className={styles.header}>
           <Heading>历史报告</Heading>
           <div className={styles.controls}>
             {items && <span>{items.length} 份报告</span>}
@@ -92,7 +96,11 @@ export function HistoryPanel({ standalone = false }: { standalone?: boolean }) {
         </header>
         {history.error ? <p role="alert">{history.error.message} <button type="button" onClick={() => { void history.refetch(); }}>重新加载历史</button></p>
           : !items ? <p role="status">正在读取历史…</p>
-            : items.length ? <ul ref={grid} className={standalone ? styles.list : styles.carousel}>{items.map((item) => <HistoryCard key={item.analysis_id} item={item} />)}</ul>
+            : items.length ? (
+              <ul ref={setGrid} className={standalone ? styles.list : styles.carousel}>
+                {items.map((item, index) => <HistoryCard key={item.analysis_id} item={item} delay={reveal && !standalone ? index * 80 : undefined} />)}
+              </ul>
+            )
               : <p className={styles.empty}>暂无分析记录</p>}
       </div>
     </section>

@@ -1,22 +1,40 @@
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect } from 'react';
 
-export function useScrollReveal<T extends HTMLElement>() {
-  const ref = useRef<T>(null);
-  useEffect(() => {
-    const node = ref.current;
-    if (!node || !('IntersectionObserver' in window)
-      || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    node.dataset.arrival = 'waiting';
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting) return;
-      node.dataset.arrival = 'shown';
-      observer.disconnect();
-    }, { rootMargin: `0px 0px -${Math.round(window.innerHeight * .12)}px 0px` });
-    observer.observe(node);
+export function useScrollReveal(node: HTMLElement | null, enabled: boolean, viewportRatio = .88) {
+  useLayoutEffect(() => {
+    if (!enabled || !node || !('IntersectionObserver' in window) || node.contains(document.activeElement)) return;
+    const target = node;
+    target.dataset.arrival = 'waiting';
+    let observer: IntersectionObserver | undefined;
+
+    function stop() {
+      observer?.disconnect();
+      window.removeEventListener('resize', observe);
+    }
+
+    function skipAnimation() {
+      stop();
+      delete target.dataset.arrival;
+    }
+
+    function observe() {
+      observer?.disconnect();
+      const below = document.documentElement.scrollHeight - target.getBoundingClientRect().top - window.scrollY;
+      const margin = Math.min(window.innerHeight * (1 - viewportRatio), Math.max(0, below - 1));
+      observer = new IntersectionObserver(([entry]) => {
+        if (!entry.isIntersecting || target.dataset.arrival !== 'waiting') return;
+        target.dataset.arrival = 'shown';
+        stop();
+      }, { rootMargin: `0px 0px -${Math.round(margin)}px 0px` });
+      observer.observe(target);
+    }
+
+    target.addEventListener('focusin', skipAnimation);
+    window.addEventListener('resize', observe);
+    observe();
     return () => {
-      observer.disconnect();
-      delete node.dataset.arrival;
+      target.removeEventListener('focusin', skipAnimation);
+      skipAnimation();
     };
-  }, []);
-  return ref;
+  }, [enabled, node, viewportRatio]);
 }

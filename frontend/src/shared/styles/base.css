@@ -19,6 +19,8 @@
   --wb-green: #496f5c;
   --wb-blue: #687a82;
   --wb-sans: "DM Sans", "FINEX Round", "YouYuan", sans-serif;
+  --reveal-keyframes: finexScrollReveal;
+  --reveal-easing: cubic-bezier(.165, .84, .44, 1);
   font-family: var(--wb-sans);
   color: var(--wb-ink);
   background: var(--warm-bg);
@@ -37,3 +39,11 @@ a {
 }
 
 :is(button, a):focus-visible { outline: 2px solid var(--wb-gold); outline-offset: 3px; }
+
+:where([data-arrival="waiting"]) { opacity: 0; }
+:where([data-arrival="shown"]) { animation: finexScrollReveal .9s var(--reveal-easing) both; }
+
+@keyframes finexScrollReveal {
+  from { opacity: 0; transform: translateY(40px); }
+  to { opacity: 1; transform: none; }
+}

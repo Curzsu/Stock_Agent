@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Link, Route, Routes, useLocation, useParams } from 'react-router';
 import { AnalysisForm } from '../features/analysis/AnalysisForm';
 import { WorkbenchPage } from '../features/analysis/WorkbenchPage';
@@ -7,7 +7,9 @@ import { HistoryPanel } from '../features/history/HistoryPanel';
 import { MarketPanel } from '../features/market/MarketPanel';
 import { taskKey, usePrivateSession } from '../features/session/SessionContext';
 import { AccountActions, LoginPage, PrivateContent } from '../features/session/SessionPages';
+import { useScrollReveal } from '../shared/ui/useScrollReveal';
 import accountStyles from '../features/session/Session.module.css';
+import { useMotionPreference } from './useMotionPreference';
 import { INTRO_LOCK_MS, usePageScroll } from './usePageScroll';
 import styles from './Preview.module.css';
 
@@ -44,30 +46,54 @@ function Opening() {
   );
 }
 
+function HomeAnalysisCallout({ reveal, onStart }: {
+  reveal: boolean;
+  onStart: (event: MouseEvent<HTMLAnchorElement>) => void;
+}) {
+  const [content, setContent] = useState<HTMLDivElement | null>(null);
+  useScrollReveal(content, reveal);
+  return (
+    <section className={styles.analysisCallout} aria-labelledby="analysis-callout-title">
+      <div className={styles.calloutContent} ref={setContent}>
+        <h2 id="analysis-callout-title">开始你的智能投资分析</h2>
+        <p>输入任意 A 股标的，几分钟内获得一份专业级、多维度、可下载的深度研究报告。</p>
+        <a className={styles.calloutLink} href="#analysis-entry" onClick={onStart}>开始分析</a>
+      </div>
+    </section>
+  );
+}
+
 export function AppRoutes() {
   const { pathname } = useLocation();
-  const [intro, setIntro] = useState(() => pathname === '/' && typeof window !== 'undefined'
-    && !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const analysisEntry = useRef<HTMLDivElement>(null);
+  const { enabled: reveal, reducedMotion, toggle: toggleReveal } = useMotionPreference('finex-scroll-reveal');
+  const [intro, setIntro] = useState(() => pathname === '/' && typeof window !== 'undefined' && reveal && !reducedMotion);
   const [opening, setOpening] = useState(intro);
-  usePageScroll(pathname, opening);
+  const { inertia, toggleInertia, scrollToTop } = usePageScroll(pathname, opening);
   useEffect(() => {
     if (!intro) return;
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    function skipIfReduced() {
-      if (reducedMotion.matches) {
-        setOpening(false);
-        setIntro(false);
-      }
+    if (reducedMotion || !reveal) {
+      setOpening(false);
+      setIntro(false);
+      return;
     }
     const ready = window.setTimeout(() => setOpening(false), INTRO_LOCK_MS);
     const done = window.setTimeout(() => setIntro(false), 3900);
-    reducedMotion.addEventListener('change', skipIfReduced);
     return () => {
       window.clearTimeout(ready);
       window.clearTimeout(done);
-      reducedMotion.removeEventListener('change', skipIfReduced);
     };
-  }, [intro]);
+  }, [intro, reducedMotion, reveal]);
+
+  function goToAnalysis(event: MouseEvent<HTMLAnchorElement>) {
+    const entry = analysisEntry.current;
+    if (!entry || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const control = entry.querySelector<HTMLElement>('input:not(:disabled), a[href]');
+    const target = control?.getClientRects().length ? control : entry;
+    target.focus({ preventScroll: true });
+    scrollToTop();
+  }
 
   return (
     <main className={styles.main}>
@@ -75,7 +101,8 @@ export function AppRoutes() {
         <Route path="/" element={(
           <>
             {intro && <Opening />}
-            <section className={styles.hero} data-intro={intro || undefined} inert={opening || undefined}>
+            <section className={styles.hero} data-intro={intro || undefined}
+              data-short-reveal={reducedMotion && reveal || undefined} inert={opening || undefined}>
               <header className={styles.heroHeader}>
                 <div className={styles.heroIdentity}>
                   <div className={styles.brand}><span>FX</span> FINEX</div>
@@ -83,17 +110,24 @@ export function AppRoutes() {
                 </div>
                 <div className={styles.heroActions}>
                   <a href={legacyHome}>打开 FINEX 工作台</a>
+                  <button className={styles.motionToggle} type="button" role="switch" aria-checked={inertia}
+                    onClick={toggleInertia}>惯性滚动 <span aria-hidden="true">{inertia ? '开' : '关'}</span></button>
+                  <button className={styles.motionToggle} type="button" role="switch" aria-checked={reveal}
+                    onClick={toggleReveal}>渐入动效 <span aria-hidden="true">{reveal ? '开' : '关'}</span></button>
                   <AccountActions />
                 </div>
               </header>
               <div className={styles.heroContent}>
                 <h1><span>智能</span><span>金融分析</span></h1>
                 <p>输入股票代码或公司名称，获取多维度深度分析报告</p>
-                <PrivateContent anonymous="prompt"><AnalysisForm /></PrivateContent>
+                <div id="analysis-entry" ref={analysisEntry} className={styles.heroEntry} tabIndex={-1}>
+                  <PrivateContent anonymous="prompt"><AnalysisForm /></PrivateContent>
+                </div>
               </div>
             </section>
-            <MarketPanel variant="index" />
-            <PrivateContent anonymous="hide"><HistoryPanel /></PrivateContent>
+            <MarketPanel variant="index" reveal={reveal} />
+            <PrivateContent anonymous="hide"><HistoryPanel reveal={reveal} /></PrivateContent>
+            <HomeAnalysisCallout reveal={reveal} onStart={goToAnalysis} />
           </>
         )} />
         <Route path="/login" element={<LoginPage />} />

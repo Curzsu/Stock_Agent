@@ -65,6 +65,59 @@ async function chartPixels(chart: Locator) {
   return chart.locator('canvas').first().evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
 }
 
+test('the dark homepage call to action returns focus to the analysis entry', async ({ page }) => {
+  await mockMarket(page);
+  await page.goto('/react-preview/');
+  const input = page.getByRole('textbox', { name: '股票代码或公司名称' });
+  await input.fill('600519');
+  const footer = page.getByRole('region', { name: '开始你的智能投资分析' });
+  await expect(footer).toHaveCSS('background-color', 'rgb(15, 15, 15)');
+  await footer.getByRole('link', { name: '开始分析' }).click();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue('600519');
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+});
+
+test('home sections fade in once on scroll and stagger history cards after opting in', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await mockMarket(page);
+  await page.route('**/api/history', (route) => route.fulfill({ json: { history: [
+    { analysis_id: 'earlier', company_name: '早期样例', status: 'completed' },
+    { analysis_id: 'later', company_name: '近期样例', status: 'completed' },
+  ] } }));
+  await page.goto('/react-preview/');
+  const toggle = page.getByRole('switch', { name: '渐入动效' });
+  const heading = page.getByRole('heading', { name: '上证指数行情' }).locator('..');
+  const history = page.getByRole('region', { name: '历史报告' });
+  const cards = history.getByRole('listitem');
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await expect(heading).toHaveCSS('opacity', '1');
+  await toggle.click();
+  const heroTitle = page.getByRole('heading', { name: '智能 金融分析' });
+  await expect.poll(() => heroTitle.evaluate((node) => node.getAnimations().length)).toBe(1);
+  await expect(heading).toHaveCSS('opacity', '0');
+  await expect(cards.first().locator('..')).toHaveCSS('opacity', '0');
+
+  await heading.scrollIntoViewIfNeeded();
+  await expect(heading).toHaveCSS('animation-duration', '0.9s');
+  await expect(heading).toHaveCSS('opacity', '1');
+  const chart = page.getByRole('img', { name: '上证指数历史行情' }).locator('..');
+  await chart.scrollIntoViewIfNeeded();
+  await expect.poll(() => chart.evaluate((node) => node.getAnimations().length)).toBe(1);
+  await cards.first().scrollIntoViewIfNeeded();
+  await expect.poll(() => cards.first().evaluate((node) => node.getAnimations().length)).toBe(1);
+  await expect(cards.first()).toHaveCSS('animation-duration', '0.7s');
+  await expect(cards.nth(1)).toHaveCSS('animation-delay', '0.08s');
+  await expect(cards.nth(1)).toHaveCSS('opacity', '1');
+  const footer = page.getByRole('heading', { name: '开始你的智能投资分析' }).locator('..');
+  await footer.scrollIntoViewIfNeeded();
+  await expect.poll(() => footer.evaluate((node) => node.getAnimations().length)).toBe(1);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(heading).toHaveCSS('opacity', '1');
+  await page.reload();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+});
+
 test('index switches periods, toggles averages and pans or zooms only after chart focus', async ({ page }) => {
   const requests = await mockMarket(page);
   await page.goto('/react-preview/');
@@ -187,6 +240,11 @@ for (const width of [1280, 390]) {
     expect(await computed(chart, ['height'])).toEqual(await computed(legacy.locator('#marketChart'), ['height']));
     expect(await computed(index.getByRole('button', { name: '日线' }), controls))
       .toEqual(await computed(legacy.locator('[data-market-period][data-period="day"]'), controls));
+    const footer = page.getByRole('region', { name: '开始你的智能投资分析' });
+    expect(await computed(footer, [...surface, 'padding-top', 'padding-left']))
+      .toEqual(await computed(legacy.locator('#ctaSection'), [...surface, 'padding-top', 'padding-left']));
+    expect(await computed(footer.getByRole('link', { name: '开始分析' }), controls))
+      .toEqual(await computed(legacy.locator('#ctaAnalyzeBtn'), controls));
 
     await legacy.locator('#analysisSection').evaluate((section) => section.classList.add('active'));
     await page.goto('/react-preview/app/analysis/fixture');

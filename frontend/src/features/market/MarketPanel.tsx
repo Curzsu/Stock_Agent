@@ -42,11 +42,12 @@ function Change({ value }: { value?: number }) {
   return <span data-direction={value >= 0 ? 'up' : 'down'}>{value > 0 ? '+' : ''}{value.toFixed(2)}%</span>;
 }
 
-function IndexHeading({ latest, previous }: { latest?: Candle; previous?: Candle }) {
-  const entrance = useScrollReveal<HTMLElement>();
+function IndexHeading({ latest, previous, reveal }: { latest?: Candle; previous?: Candle; reveal: boolean }) {
+  const [heading, setHeading] = useState<HTMLElement | null>(null);
+  useScrollReveal(heading, reveal);
   const change = latest && previous?.close ? (latest.close / previous.close - 1) * 100 : undefined;
   return (
-    <header ref={entrance} className={styles.indexHeader}>
+    <header ref={setHeading} className={styles.indexHeader}>
       <h2>上证指数行情</h2>
       <div className={styles.indexTags}>
         <span data-direction={change === undefined ? undefined : change >= 0 ? 'up' : 'down'}>
@@ -69,8 +70,9 @@ function StockHeading({ tradeDate }: { tradeDate?: string }) {
 
 type IndexHistory = { candles: Candle[]; days: number; exhausted: boolean };
 
-function IndexMarket() {
-  const chartEntrance = useScrollReveal<HTMLDivElement>();
+function IndexMarket({ reveal }: { reveal: boolean }) {
+  const [chartFrame, setChartFrame] = useState<HTMLDivElement | null>(null);
+  useScrollReveal(chartFrame, reveal);
   const client = useQueryClient();
   const query = useQuery(indexMarketQuery(BASE_INDEX_DAYS));
   const [period, setPeriod] = useState<MarketPeriod>('d');
@@ -123,7 +125,7 @@ function IndexMarket() {
 
   return (
     <>
-      <IndexHeading latest={candles?.at(-1)} previous={candles?.at(-2)} />
+      <IndexHeading latest={candles?.at(-1)} previous={candles?.at(-2)} reveal={reveal} />
       <div className={styles.indexControls}>
         <PeriodPicker value={period} onChange={changePeriod} disabled={!data} />
         <div className={styles.controls} role="group" aria-label="均线显示设置">
@@ -143,7 +145,7 @@ function IndexMarket() {
           ))}
         </div>
       </div>
-      <div ref={chartEntrance} className={styles.chartFrame}>
+      <div ref={setChartFrame} className={styles.chartFrame}>
         {data ? (
           <Suspense fallback={<LoadingChart />}>
             <MarketChart variant="index" label="上证指数历史行情" data={data} period={period} visibleAverages={visibleAverages}
@@ -188,7 +190,7 @@ function StockMarket({ code }: { code: string }) {
   );
 }
 
-type Props = { variant: 'index' } | { variant: 'stock'; code?: string | null };
+type Props = { variant: 'index'; reveal: boolean } | { variant: 'stock'; code?: string | null };
 
 export function MarketPanel(props: Props) {
   const section = useRef<HTMLElement>(null);
@@ -213,7 +215,9 @@ export function MarketPanel(props: Props) {
     <section ref={section} className={styles.panel} data-variant={props.variant} aria-label={title}>
       {isIndex ? (
         <div className={styles.indexContent}>
-          {visible ? <IndexMarket /> : <><IndexHeading /><div className={styles.placeholder} aria-hidden="true" /></>}
+          {visible ? <IndexMarket reveal={props.reveal} /> : (
+            <><IndexHeading reveal={props.reveal} /><div className={styles.placeholder} aria-hidden="true" /></>
+          )}
           <p className={styles.footnote}>数据来源：BaoStock · 最近交易日收盘数据，非实时行情</p>
           <p className={styles.footnote}>点击图表，滚动鼠标滚轮可放大缩小 K 线</p>
         </div>
