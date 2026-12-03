@@ -13,7 +13,48 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  checks:
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Test legacy workbench
+        run: |
+          node --check frontend/workbench.js
+          node --test tests/frontend/test_workbench.cjs tests/frontend/test_workbench_chart.cjs
+
+      - name: Install locked frontend dependencies
+        run: npm ci --prefix frontend
+
+      - name: Check React types, lint, tests and build
+        run: npm run check --prefix frontend
+
+      - name: Install Chromium for Playwright
+        run: npm exec --prefix frontend -- playwright install --with-deps chromium
+
+      - name: Test offline browser workflow
+        id: playwright
+        run: npm run test:browser --prefix frontend -- --workers=1 --trace retain-on-failure
+
+      - name: Upload failed Playwright traces
+        if: ${{ failure() && steps.playwright.outcome == 'failure' }}
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: playwright-traces-${{ github.run_attempt }}
+          path: .runtime/react-browser-results/**/trace.zip
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+  backend:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -33,11 +74,6 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.10"
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           version: "0.8.12"
@@ -47,27 +83,11 @@ jobs:
             mcp-server/pyproject.toml
             mcp-server/uv.lock
 
-      - name: Check syntax and frontend
-        run: |
-          python -m compileall -q backend agents/src mcp-server/src mcp-server/mcp_server.py scripts tests mcp-server/tests
-          node --check frontend/workbench.js
-          node --test tests/frontend/test_workbench.cjs tests/frontend/test_workbench_chart.cjs
-          npm ci --prefix frontend
-          npm run check --prefix frontend
-
-      - name: Test offline browser workflow
-        run: |
-          npm exec --prefix frontend -- playwright install --with-deps chromium
-          npm run test:browser --prefix frontend
+      - name: Check Python syntax
+        run: python -m compileall -q backend agents/src finex_data mcp-server/src mcp-server/mcp_server.py scripts tests mcp-server/tests
 
       - name: Install application dependencies
         run: uv pip install --system --python "$(command -v python)" -r requirements-test.txt
-
-      - name: Verify generated API types
-        run: |
-          python -m scripts.export_openapi .runtime/openapi.json
-          npm run api:generate --prefix frontend
-          git diff --exit-code -- frontend/src/shared/api/schema.ts
 
       - name: Install Pandoc
         run: |
@@ -75,12 +95,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends pandoc
           pandoc --version
 
-      - name: Test application
+      - name: Test application with PostgreSQL
         run: |
           export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::${POSTGRES_PASSWORD}"
           export POSTGRES_PORT=55432
           export FINEX_TEST_DATABASE_URL="postgresql://finex:${POSTGRES_PASSWORD}@127.0.0.1:${POSTGRES_PORT}/finex"
-          docker compose up -d --wait
+          docker compose up -d --wait --wait-timeout 90
           python scripts/run_ci_tests.py app
 
       - name: Install locked MCP dependencies
@@ -94,3 +115,31 @@ jobs:
           UV_LOCKED: "1"
           UV_NO_SYNC: "1"
         run: python scripts/run_ci_tests.py runtime
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Verify generated API types
+        run: |
+          npm ci --prefix frontend
+          python -m scripts.export_openapi .runtime/openapi.json
+          npm run api:generate --prefix frontend
+          git diff --exit-code -- frontend/src/shared/api/schema.ts
+
+  checks:
+    needs: [frontend, backend]
+    if: ${{ always() }}
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require frontend and backend checks to pass
+        env:
+          FRONTEND_RESULT: ${{ needs.frontend.result }}
+          BACKEND_RESULT: ${{ needs.backend.result }}
+        run: |
+          printf 'Frontend: %s\nBackend: %s\n' "$FRONTEND_RESULT" "$BACKEND_RESULT"
+          test "$FRONTEND_RESULT" = success && test "$BACKEND_RESULT" = success

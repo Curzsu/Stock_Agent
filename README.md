@@ -180,7 +180,7 @@ docs/           开发、排障与设计说明
 
 ### 本地检查
 
-CI 使用 Python 3.10、Node.js 22 和 uv 0.8.12，在 PR 及 `v2.0` 推送后运行离线检查，无需真实模型密钥。
+CI 使用 Python 3.10、Node.js 22 和 uv 0.8.12，在 PR 及 `v2.0` 推送后并行运行前端和后端检查，无需真实模型密钥。两组均通过时，`checks` 才会通过。浏览器测试失败时可从 GitHub Actions 下载 Playwright trace。
 在激活的虚拟环境中执行：
 
 ```bash
@@ -188,6 +188,10 @@ python -m pip install -r requirements-test.txt
 python scripts/run_ci_tests.py app
 node --check frontend/workbench.js
 node --test tests/frontend/test_workbench.cjs tests/frontend/test_workbench_chart.cjs
+npm ci --prefix frontend
+npm run check --prefix frontend
+npm exec --prefix frontend -- playwright install chromium
+npm run test:browser --prefix frontend
 uv sync --locked --directory mcp-server --python 3.10
 uv run --locked --no-sync --directory mcp-server python ../scripts/run_ci_tests.py mcp
 ```
