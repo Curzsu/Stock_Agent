@@ -41,9 +41,19 @@ a {
 :is(button, a):focus-visible { outline: 2px solid var(--wb-gold); outline-offset: 3px; }
 
 :where([data-arrival="waiting"]) { opacity: 0; }
-:where([data-arrival="shown"]) { animation: finexScrollReveal .9s var(--reveal-easing) both; }
+:where([data-arrival="shown"]) { animation: var(--reveal-keyframes) .9s var(--reveal-easing) both; }
 
 @keyframes finexScrollReveal {
   from { opacity: 0; transform: translateY(40px); }
   to { opacity: 1; transform: none; }
+}
+
+@keyframes finexFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --reveal-keyframes: finexFadeIn; }
+  :where([data-arrival="shown"]) { animation-duration: .35s; }
 }

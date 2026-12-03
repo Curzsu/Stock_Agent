@@ -9,7 +9,8 @@ import { taskKey, usePrivateSession } from '../features/session/SessionContext';
 import { AccountActions, LoginPage, PrivateContent } from '../features/session/SessionPages';
 import { useScrollReveal } from '../shared/ui/useScrollReveal';
 import accountStyles from '../features/session/Session.module.css';
-import { useMotionPreference } from './useMotionPreference';
+import { CompanyLogoStrip } from './CompanyLogoStrip';
+import { useReducedMotion } from './useReducedMotion';
 import { INTRO_LOCK_MS, usePageScroll } from './usePageScroll';
 import styles from './Preview.module.css';
 
@@ -46,12 +47,11 @@ function Opening() {
   );
 }
 
-function HomeAnalysisCallout({ reveal, onStart }: {
-  reveal: boolean;
+function HomeAnalysisCallout({ onStart }: {
   onStart: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
   const [content, setContent] = useState<HTMLDivElement | null>(null);
-  useScrollReveal(content, reveal);
+  useScrollReveal(content, true);
   return (
     <section className={styles.analysisCallout} aria-labelledby="analysis-callout-title">
       <div className={styles.calloutContent} ref={setContent}>
@@ -66,13 +66,13 @@ function HomeAnalysisCallout({ reveal, onStart }: {
 export function AppRoutes() {
   const { pathname } = useLocation();
   const analysisEntry = useRef<HTMLDivElement>(null);
-  const { enabled: reveal, reducedMotion, toggle: toggleReveal } = useMotionPreference('finex-scroll-reveal');
-  const [intro, setIntro] = useState(() => pathname === '/' && typeof window !== 'undefined' && reveal && !reducedMotion);
+  const reducedMotion = useReducedMotion();
+  const [intro, setIntro] = useState(() => pathname === '/' && typeof window !== 'undefined' && !reducedMotion);
   const [opening, setOpening] = useState(intro);
-  const { inertia, toggleInertia, scrollToTop } = usePageScroll(pathname, opening);
+  const scrollToTop = usePageScroll(pathname, opening, !reducedMotion);
   useEffect(() => {
     if (!intro) return;
-    if (reducedMotion || !reveal) {
+    if (reducedMotion) {
       setOpening(false);
       setIntro(false);
       return;
@@ -83,7 +83,7 @@ export function AppRoutes() {
       window.clearTimeout(ready);
       window.clearTimeout(done);
     };
-  }, [intro, reducedMotion, reveal]);
+  }, [intro, reducedMotion]);
 
   function goToAnalysis(event: MouseEvent<HTMLAnchorElement>) {
     const entry = analysisEntry.current;
@@ -101,8 +101,7 @@ export function AppRoutes() {
         <Route path="/" element={(
           <>
             {intro && <Opening />}
-            <section className={styles.hero} data-intro={intro || undefined}
-              data-short-reveal={reducedMotion && reveal || undefined} inert={opening || undefined}>
+            <section className={styles.hero} data-intro={intro || undefined} inert={opening || undefined}>
               <header className={styles.heroHeader}>
                 <div className={styles.heroIdentity}>
                   <div className={styles.brand}><span>FX</span> FINEX</div>
@@ -110,10 +109,6 @@ export function AppRoutes() {
                 </div>
                 <div className={styles.heroActions}>
                   <a href={legacyHome}>打开 FINEX 工作台</a>
-                  <button className={styles.motionToggle} type="button" role="switch" aria-checked={inertia}
-                    onClick={toggleInertia}>惯性滚动 <span aria-hidden="true">{inertia ? '开' : '关'}</span></button>
-                  <button className={styles.motionToggle} type="button" role="switch" aria-checked={reveal}
-                    onClick={toggleReveal}>渐入动效 <span aria-hidden="true">{reveal ? '开' : '关'}</span></button>
                   <AccountActions />
                 </div>
               </header>
@@ -125,9 +120,10 @@ export function AppRoutes() {
                 </div>
               </div>
             </section>
-            <MarketPanel variant="index" reveal={reveal} />
-            <PrivateContent anonymous="hide"><HistoryPanel reveal={reveal} /></PrivateContent>
-            <HomeAnalysisCallout reveal={reveal} onStart={goToAnalysis} />
+            <CompanyLogoStrip />
+            <MarketPanel variant="index" reveal />
+            <PrivateContent anonymous="hide"><HistoryPanel reveal /></PrivateContent>
+            <HomeAnalysisCallout onStart={goToAnalysis} />
           </>
         )} />
         <Route path="/login" element={<LoginPage />} />

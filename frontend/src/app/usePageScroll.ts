@@ -1,14 +1,12 @@
 import Lenis from 'lenis';
 import { useEffect, useRef } from 'react';
 import 'lenis/dist/lenis.css';
-import { useMotionPreference } from './useMotionPreference';
 
 export const INTRO_LOCK_MS = 2500;
 
-export function usePageScroll(pathname: string, opening: boolean) {
+export function usePageScroll(pathname: string, opening: boolean, enabled: boolean) {
   const scroller = useRef<Lenis | null>(null);
   const scrollLocked = useRef(opening);
-  const { enabled: inertia, toggle: toggleInertia } = useMotionPreference('finex-wheel-inertia');
 
   useEffect(() => {
     scrollLocked.current = opening;
@@ -17,7 +15,7 @@ export function usePageScroll(pathname: string, opening: boolean) {
   }, [opening]);
 
   useEffect(() => {
-    if (!inertia) return;
+    if (!enabled) return;
     const lenis = new Lenis({
       smoothWheel: true,
       virtualScroll: ({ event }) => !event.defaultPrevented,
@@ -35,7 +33,7 @@ export function usePageScroll(pathname: string, opening: boolean) {
       lenis.destroy();
       scroller.current = null;
     };
-  }, [inertia]);
+  }, [enabled]);
 
   useEffect(() => {
     const lenis = scroller.current;
@@ -47,10 +45,8 @@ export function usePageScroll(pathname: string, opening: boolean) {
     }
   }, [pathname]);
 
-  function scrollToTop() {
+  return function scrollToTop() {
     if (scroller.current) scroller.current.scrollTo(0, { duration: 1.2 });
     else window.scrollTo({ top: 0, behavior: 'instant' });
-  }
-
-  return { inertia, toggleInertia, scrollToTop };
+  };
 }

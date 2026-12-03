@@ -230,19 +230,14 @@ test('a wheel notch keeps the legacy distance and glide in either direction', as
   await expect(page.getByRole('textbox')).toBeVisible();
 });
 
-test('the page can remember an explicit scroll preference when the browser reduces motion', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'reduce' });
+test('home enables inertia by default without switches and respects reduced motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.addInitScript(() => localStorage.setItem('finex-wheel-inertia', 'off'));
   await mockApi(page, (route) => route.fulfill({ status: 404, json: {} }));
   await page.goto('/react-preview/');
-  const toggle = page.getByRole('switch', { name: '惯性滚动' });
-  await expect(toggle).toHaveAttribute('aria-checked', 'false');
-  await expect(page.locator('html')).not.toHaveClass(/\blenis\b/);
-  await toggle.click();
   await expect(page.locator('html')).toHaveClass(/\blenis\b/);
-  await page.reload();
-  await expect(toggle).toHaveAttribute('aria-checked', 'true');
-  await expect(page.locator('html')).toHaveClass(/\blenis\b/);
-  await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await expect(page.getByRole('link', { name: '打开 FINEX 工作台' })).toBeVisible();
+  await expect(page.getByRole('switch', { name: /惯性滚动|渐入动效/ })).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(page.locator('html')).not.toHaveClass(/\blenis\b/);
 });

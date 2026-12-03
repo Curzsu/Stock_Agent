@@ -65,6 +65,59 @@ async function chartPixels(chart: Locator) {
   return chart.locator('canvas').first().evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
 }
 
+test('homepage company logos keep looping and can be manually paused', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await mockMarket(page);
+  await page.goto('/react-preview/');
+
+  const banner = page.getByRole('region', { name: 'A 股公司标志' });
+  const logos = banner.getByRole('list');
+  const track = logos.locator('..');
+  const left = () => track.evaluate((node) => new DOMMatrixReadOnly(getComputedStyle(node).transform).m41);
+  await expect(logos.getByRole('listitem')).toHaveCount(7);
+  await expect(track).toHaveCSS('animation-iteration-count', 'infinite');
+  await expect(page.locator('html')).not.toHaveClass(/lenis-stopped/);
+  await track.locator('..').hover();
+  await expect(track).toHaveCSS('animation-play-state', 'running');
+  const start = await left();
+  await expect.poll(left).toBeLessThan(start - 5);
+  const seamDistance = await track.evaluate((node) => {
+    const [animation] = node.getAnimations();
+    const [first, repeated] = Array.from(node.children);
+    const time = animation.currentTime;
+    const duration = Number(animation.effect?.getTiming().duration);
+    animation.currentTime = duration - 1;
+    const repeatedLeft = repeated.getBoundingClientRect().left;
+    animation.currentTime = duration + 1;
+    const firstLeft = first.getBoundingClientRect().left;
+    animation.currentTime = time;
+    return Math.abs(firstLeft - repeatedLeft);
+  });
+  expect(seamDistance).toBeLessThan(1);
+  await expect.poll(() => logos.locator('img').evaluateAll((images) =>
+    images.every((image) => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0),
+  )).toBe(true);
+
+  await banner.getByRole('button', { name: '暂停滚动公司标志' }).click();
+  await expect(track).toHaveCSS('animation-play-state', 'paused');
+  await banner.getByRole('button', { name: '继续滚动公司标志' }).click();
+  await expect(track).toHaveCSS('animation-play-state', 'running');
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 390, height: 900 });
+  await expect(track).toHaveCSS('animation-iteration-count', 'infinite');
+  await expect(track).toHaveCSS('animation-play-state', 'running');
+  await expect(banner.getByRole('button', { name: '暂停滚动公司标志' })).toBeVisible();
+  const mobileStart = await left();
+  await expect.poll(left).toBeLessThan(mobileStart - 5);
+  await expect(logos.getByRole('listitem')).toHaveCount(7);
+  const form = page.getByRole('form', { name: '发起股票研究' });
+  const market = page.getByRole('region', { name: '上证指数行情' });
+  expect((await form.boundingBox())!.y).toBeLessThan((await banner.boundingBox())!.y);
+  expect((await banner.boundingBox())!.y).toBeLessThan((await market.boundingBox())!.y);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
 test('the dark homepage call to action returns focus to the analysis entry', async ({ page }) => {
   await mockMarket(page);
   await page.goto('/react-preview/');
@@ -78,27 +131,25 @@ test('the dark homepage call to action returns focus to the analysis entry', asy
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
 });
 
-test('home sections fade in once on scroll and stagger history cards after opting in', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'reduce' });
+test('home sections fade in by default and stagger history cards', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.addInitScript(() => localStorage.setItem('finex-scroll-reveal', 'off'));
   await mockMarket(page);
   await page.route('**/api/history', (route) => route.fulfill({ json: { history: [
     { analysis_id: 'earlier', company_name: '早期样例', status: 'completed' },
     { analysis_id: 'later', company_name: '近期样例', status: 'completed' },
   ] } }));
   await page.goto('/react-preview/');
-  const toggle = page.getByRole('switch', { name: '渐入动效' });
   const heading = page.getByRole('heading', { name: '上证指数行情' }).locator('..');
   const history = page.getByRole('region', { name: '历史报告' });
   const cards = history.getByRole('listitem');
-  await expect(toggle).toHaveAttribute('aria-checked', 'false');
-  await expect(heading).toHaveCSS('opacity', '1');
-  await toggle.click();
   const heroTitle = page.getByRole('heading', { name: '智能 金融分析' });
-  await expect.poll(() => heroTitle.evaluate((node) => node.getAnimations().length)).toBe(1);
+  await expect(heroTitle).toHaveCSS('animation-duration', '0.8s');
+  await expect(page.locator('html')).not.toHaveClass(/lenis-stopped/);
   await expect(heading).toHaveCSS('opacity', '0');
   await expect(cards.first().locator('..')).toHaveCSS('opacity', '0');
 
-  await heading.scrollIntoViewIfNeeded();
+  await heading.evaluate((node) => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
   await expect(heading).toHaveCSS('animation-duration', '0.9s');
   await expect(heading).toHaveCSS('opacity', '1');
   const chart = page.getByRole('img', { name: '上证指数历史行情' }).locator('..');
@@ -114,8 +165,13 @@ test('home sections fade in once on scroll and stagger history cards after optin
   await expect.poll(() => footer.evaluate((node) => node.getAnimations().length)).toBe(1);
   await page.evaluate(() => window.scrollTo(0, 0));
   await expect(heading).toHaveCSS('opacity', '1');
-  await page.reload();
-  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/react-preview/');
+  await expect(heroTitle).toHaveCSS('animation-name', 'finexFadeIn');
+  await expect.poll(() => heroTitle.evaluate((node) => node.getAnimations().length)).toBe(1);
+  await expect(page.locator('html')).not.toHaveClass(/lenis-stopped/);
+  await heading.evaluate((node) => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await expect(heading).toHaveCSS('animation-name', 'finexFadeIn');
 });
 
 test('index switches periods, toggles averages and pans or zooms only after chart focus', async ({ page }) => {

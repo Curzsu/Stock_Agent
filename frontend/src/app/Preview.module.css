@@ -39,22 +39,6 @@
 .heroContent > p { margin: 0; color: #525252; font-size: 1.125rem; line-height: 1.6; }
 .heroEntry { width: 100%; }
 .heroHeader a { color: var(--wb-ink); font-size: .875rem; }
-.motionToggle {
-  display: inline-flex;
-  align-items: center;
-  gap: .45rem;
-  padding: .35rem .6rem;
-  border: 1px solid var(--wb-line);
-  border-radius: 6px;
-  color: var(--wb-ink);
-  background: var(--wb-paper-raised);
-  font: inherit;
-  font-size: .875rem;
-  cursor: pointer;
-}
-.motionToggle span { color: var(--wb-muted); }
-.motionToggle[aria-checked="true"] span { color: var(--wb-green); }
-.motionToggle:focus-visible { outline: 2px solid var(--wb-gold); outline-offset: 3px; }
 
 .analysisCallout {
   position: relative;
@@ -117,11 +101,12 @@
 .opening p { margin: 1.5rem 0 0; color: #737373; font-size: 1.125rem; letter-spacing: .25em; animation: rise .8s cubic-bezier(.16,1,.3,1) .8s both; }
 .openingDots { display: flex; justify-content: center; gap: .5rem; margin-top: 3rem; animation: rise .5s ease 1s both; }
 .openingDots span { width: 8px; height: 8px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 12px rgba(201,162,39,.15); }
-.hero[data-intro] { --hero-entry-delay: 2.6s; }
-.hero[data-short-reveal] { --hero-entry-delay: 0s; }
-.hero:is([data-intro], [data-short-reveal]) .heroContent h1 { animation: var(--reveal-keyframes) .8s var(--reveal-easing) var(--hero-entry-delay) both; }
-.hero:is([data-intro], [data-short-reveal]) .heroContent > p { animation: heroCopyIn .7s var(--reveal-easing) calc(var(--hero-entry-delay) + .3s) both; }
-.hero:is([data-intro], [data-short-reveal]) .heroEntry:not(:focus-within) { animation: heroCopyIn .7s var(--reveal-easing) calc(var(--hero-entry-delay) + .4s) both; }
+@media (prefers-reduced-motion: no-preference) {
+  .hero[data-intro] { --hero-entry-delay: 2.6s; }
+  .hero[data-intro] .heroContent h1 { animation: var(--reveal-keyframes) .8s var(--reveal-easing) var(--hero-entry-delay) both; }
+  .hero[data-intro] .heroContent > p { animation: heroCopyIn .7s var(--reveal-easing) calc(var(--hero-entry-delay) + .3s) both; }
+  .hero[data-intro] .heroEntry:not(:focus-within) { animation: heroCopyIn .7s var(--reveal-easing) calc(var(--hero-entry-delay) + .4s) both; }
+}
 @keyframes heroCopyIn { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: none; } }
 @keyframes rise { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
 @keyframes openingFade { to { opacity: 0; visibility: hidden; } }
@@ -134,5 +119,5 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .opening { display: none; }
-  .hero[data-intro]:not([data-short-reveal]) .heroContent :is(h1, p, .heroEntry) { animation: none; }
+  .heroContent :is(h1, p), .heroEntry:not(:focus-within) { animation: var(--reveal-keyframes) .35s ease-out both; }
 }
