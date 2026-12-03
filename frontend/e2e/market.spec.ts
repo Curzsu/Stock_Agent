@@ -168,10 +168,24 @@ test('home sections fade in by default and stagger history cards', async ({ page
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/react-preview/');
   await expect(heroTitle).toHaveCSS('animation-name', 'finexFadeIn');
+  await expect(heroTitle).toHaveCSS('animation-duration', '0.8s');
   await expect.poll(() => heroTitle.evaluate((node) => node.getAnimations().length)).toBe(1);
   await expect(page.locator('html')).not.toHaveClass(/lenis-stopped/);
   await heading.evaluate((node) => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
   await expect(heading).toHaveCSS('animation-name', 'finexFadeIn');
+  await expect(heading).toHaveCSS('animation-duration', '0.9s');
+});
+
+test('the hero fades in after returning from login', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.route('**/api/**', (route) => route.fulfill({ status: 401, json: {} }));
+  await page.goto('/react-preview/login');
+  await page.getByRole('link', { name: '返回首页' }).click();
+
+  const title = page.getByRole('heading', { name: '智能 金融分析' });
+  await expect(title).toHaveCSS('animation-name', 'finexScrollReveal');
+  await expect(title).toHaveCSS('animation-delay', '0s');
+  await expect(page.locator('html')).not.toHaveClass(/lenis-stopped/);
 });
 
 test('index switches periods, toggles averages and pans or zooms only after chart focus', async ({ page }) => {
@@ -183,9 +197,13 @@ test('index switches periods, toggles averages and pans or zooms only after char
   await expect(chart.locator('canvas').first()).toBeVisible();
   await expect(market.getByText('最新交易日 2026-09-25')).toBeVisible();
 
-  expect(await chart.evaluate((node) => node.dispatchEvent(new WheelEvent('wheel', {
+  const unfocusedPixels = await chartPixels(chart);
+  const beforeScroll = await page.evaluate(() => window.scrollY);
+  await chart.evaluate((node) => node.dispatchEvent(new WheelEvent('wheel', {
     deltaY: 120, bubbles: true, cancelable: true,
-  })))).toBe(true);
+  })));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThanOrEqual(beforeScroll + 118);
+  expect(await chartPixels(chart)).toBe(unfocusedPixels);
   const daily = market.getByRole('button', { name: '日线' });
   await daily.click();
   const original = await chartPixels(chart);

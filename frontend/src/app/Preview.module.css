@@ -3,6 +3,7 @@
 }
 
 .hero {
+  --hero-entry-delay: 0s;
   position: relative;
   isolation: isolate;
   display: flex;
@@ -103,10 +104,10 @@
 .openingDots span { width: 8px; height: 8px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 12px rgba(201,162,39,.15); }
 @media (prefers-reduced-motion: no-preference) {
   .hero[data-intro] { --hero-entry-delay: 2.6s; }
-  .hero[data-intro] .heroContent h1 { animation: var(--reveal-keyframes) .8s var(--reveal-easing) var(--hero-entry-delay) both; }
-  .hero[data-intro] .heroContent > p { animation: heroCopyIn .7s var(--reveal-easing) calc(var(--hero-entry-delay) + .3s) both; }
-  .hero[data-intro] .heroEntry:not(:focus-within) { animation: heroCopyIn .7s var(--reveal-easing) calc(var(--hero-entry-delay) + .4s) both; }
 }
+.heroContent h1 { animation: var(--reveal-keyframes) .8s var(--reveal-easing) var(--hero-entry-delay) both; }
+.heroContent > p { animation: heroCopyIn .7s var(--reveal-easing) calc(var(--hero-entry-delay) + .3s) both; }
+.heroEntry:not(:focus-within) { animation: heroCopyIn .7s var(--reveal-easing) calc(var(--hero-entry-delay) + .4s) both; }
 @keyframes heroCopyIn { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: none; } }
 @keyframes rise { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
 @keyframes openingFade { to { opacity: 0; visibility: hidden; } }
@@ -119,5 +120,5 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .opening { display: none; }
-  .heroContent :is(h1, p), .heroEntry:not(:focus-within) { animation: var(--reveal-keyframes) .35s ease-out both; }
+  .heroContent > p, .heroEntry:not(:focus-within) { animation-name: var(--reveal-keyframes); }
 }

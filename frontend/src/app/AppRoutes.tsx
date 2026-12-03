@@ -69,7 +69,7 @@ export function AppRoutes() {
   const reducedMotion = useReducedMotion();
   const [intro, setIntro] = useState(() => pathname === '/' && typeof window !== 'undefined' && !reducedMotion);
   const [opening, setOpening] = useState(intro);
-  const scrollToTop = usePageScroll(pathname, opening, !reducedMotion);
+  const scrollToTop = usePageScroll(pathname, opening, reducedMotion);
   useEffect(() => {
     if (!intro) return;
     if (reducedMotion) {

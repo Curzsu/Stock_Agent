@@ -54,6 +54,8 @@ a {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :root { --reveal-keyframes: finexFadeIn; }
-  :where([data-arrival="shown"]) { animation-duration: .35s; }
+  :root {
+    --reveal-keyframes: finexFadeIn;
+    --reveal-easing: ease-in-out;
+  }
 }

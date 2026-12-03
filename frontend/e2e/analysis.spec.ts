@@ -226,18 +226,24 @@ test('a wheel notch keeps the legacy distance and glide in either direction', as
     expect(travelled(end) - travelled(middle)).toBeLessThan(30);
   }
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await expect(page.locator('html')).not.toHaveClass(/\blenis\b/);
+  await expect(page.locator('html')).toHaveClass(/\blenis\b/);
   await expect(page.getByRole('textbox')).toBeVisible();
 });
 
-test('home enables inertia by default without switches and respects reduced motion', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
+test('home enables wheel inertia by default in reduced-motion mode without switches', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.addInitScript(() => localStorage.setItem('finex-wheel-inertia', 'off'));
   await mockApi(page, (route) => route.fulfill({ status: 404, json: {} }));
   await page.goto('/react-preview/');
   await expect(page.locator('html')).toHaveClass(/\blenis\b/);
+  await expect(page.locator('html')).not.toHaveClass(/lenis-stopped/);
   await expect(page.getByRole('link', { name: '打开 FINEX 工作台' })).toBeVisible();
   await expect(page.getByRole('switch', { name: /惯性滚动|渐入动效/ })).toHaveCount(0);
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await expect(page.locator('html')).not.toHaveClass(/\blenis\b/);
+  await page.mouse.move(24, 250);
+  await page.mouse.wheel(0, 120);
+  const early = await page.evaluate(() => new Promise<number>((resolve) => {
+    window.setTimeout(() => resolve(window.scrollY), 120);
+  }));
+  expect(early).toBeLessThan(118);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThanOrEqual(118);
 });

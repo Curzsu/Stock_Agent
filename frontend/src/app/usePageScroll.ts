@@ -4,7 +4,7 @@ import 'lenis/dist/lenis.css';
 
 export const INTRO_LOCK_MS = 2500;
 
-export function usePageScroll(pathname: string, opening: boolean, enabled: boolean) {
+export function usePageScroll(pathname: string, opening: boolean, reducedMotion: boolean) {
   const scroller = useRef<Lenis | null>(null);
   const scrollLocked = useRef(opening);
 
@@ -15,7 +15,6 @@ export function usePageScroll(pathname: string, opening: boolean, enabled: boole
   }, [opening]);
 
   useEffect(() => {
-    if (!enabled) return;
     const lenis = new Lenis({
       smoothWheel: true,
       virtualScroll: ({ event }) => !event.defaultPrevented,
@@ -33,7 +32,7 @@ export function usePageScroll(pathname: string, opening: boolean, enabled: boole
       lenis.destroy();
       scroller.current = null;
     };
-  }, [enabled]);
+  }, []);
 
   useEffect(() => {
     const lenis = scroller.current;
@@ -46,7 +45,7 @@ export function usePageScroll(pathname: string, opening: boolean, enabled: boole
   }, [pathname]);
 
   return function scrollToTop() {
-    if (scroller.current) scroller.current.scrollTo(0, { duration: 1.2 });
+    if (scroller.current) scroller.current.scrollTo(0, { duration: 1.2, immediate: reducedMotion });
     else window.scrollTo({ top: 0, behavior: 'instant' });
   };
 }
