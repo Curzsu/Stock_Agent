@@ -90,17 +90,38 @@ USE_LOCAL_MODEL=api
 
 ### 3. 启动并发起研究
 
-在项目根目录运行：
+本机用 Docker Compose 运行 PostgreSQL，FastAPI 通过宿主机的 Python 虚拟环境运行。打开 Docker Desktop，在项目根目录的 PowerShell 里执行以下命令。首次启动时输入自选的数据库密码，之后沿用该密码。数据库默认监听 `127.0.0.1:5432`，数据保存在 Compose 命名卷中。
 
-```bash
+```powershell
+$dbSecret = Read-Host 'PostgreSQL 密码' -AsSecureString
+$env:POSTGRES_PASSWORD = [System.Net.NetworkCredential]::new('', $dbSecret).Password
+$dbPasswordForUrl = [uri]::EscapeDataString($env:POSTGRES_PASSWORD)
+$env:DATABASE_URL = "postgresql://finex:${dbPasswordForUrl}@127.0.0.1:5432/finex"
+docker compose up -d --wait
+python -m backend.accounts migrate
+python -m backend.accounts create-user alice
+if (-not (Select-String -LiteralPath 'agents/.env' -Pattern '^\s*FINEX_MODEL_CONFIG_KEY\s*=' -Quiet)) {
+    $modelConfigKey = python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    Add-Content -LiteralPath 'agents/.env' -Value "`nFINEX_MODEL_CONFIG_KEY=$modelConfigKey" -Encoding UTF8
+}
 python -m uvicorn backend.server:app --host 127.0.0.1 --port 8100
 ```
 
-打开 [http://localhost:8100](http://localhost:8100)，输入公司名称或股票代码开始研究。也可使用 [Windows 启动脚本](scripts/start_server.bat) 或 [Linux/macOS 启动脚本](scripts/start_server.sh)。
+若 `5432` 已被占用，设置 `POSTGRES_PORT` 并同步修改 `DATABASE_URL` 的端口。`create-user` 会提示设置试用账号的密码，每个账号创建一次即可。已完成数据库准备的终端也可以运行 [Windows 启动脚本](scripts/start_server.bat) 或 [Linux/macOS 启动脚本](scripts/start_server.sh)。
 
-从首页打开「配置 API Key」，可在 A–E 页签分别保存 API Key、Base URL 和 Model。已有配置默认归入 A。点击「启用」后，新发起的研究使用所选配置，已经发起的研究和它的重试继续使用启动时的配置，无需重启服务。历史记录会标明使用的配置。
+首次使用 React 工作台或更新前端代码后，在仓库根目录运行 `npm ci --prefix frontend` 和 `npm run build --prefix frontend`。打开 [React 工作台](http://127.0.0.1:8100/react-preview/) 并用试用账号登录。直接打开个人历史、任务或报告链接时，登录后会回到原页面。[旧版工作台](http://127.0.0.1:8100/) 可用于视觉对照。
+
+运维页以本机回环连接为访问凭据。可以创建或停用试用账号、查看各账号的任务，并删除已结束的任务及报告。停用账号会撤销该账号的全部会话。[本机运维页](http://127.0.0.1:8100/ops)
+
+在运维页的 A–E 页签可测试连接、保存 API Key、Base URL 和 Model。旧首页的「配置 API Key」入口仍可使用。已有配置默认归入 A。新研究使用当前启用的配置，重试读取任务启动时的加密配置版本。请保留 `FINEX_MODEL_CONFIG_KEY`，与数据库备份分开保管。可用 `python -m backend.accounts list-model-versions` 列出版本，用 `python -m backend.accounts revoke-model-version <版本ID>` 撤销指定版本。
 
 页面中的 API 配置仅允许通过本机 `localhost`、`127.0.0.1` 或 `[::1]` 修改。更换 Base URL 时需重新填写对应密钥。五套配置及启用状态保存在本机 `agents/.env` 中，请勿提交该文件。
+
+任务和报告索引保存在 PostgreSQL，Markdown 和 PDF 默认写入 `agents/reports/workbench/<任务ID>/`。可用 `FINEX_REPORT_DIR` 指定专用持久目录。原有未关联账号的文件可在本机归档中查找。已完成任务重启后可以继续查看，运行中或排队的任务会标记为中断并保留完成的片段。
+
+备份时配套保存 PostgreSQL 数据库、报告目录和模型配置密钥。密钥需单独保存。[本机备份与恢复步骤](docs/development.md#本机备份与恢复)
+
+本机使用单个 FastAPI 执行进程。新建任务与维度重试共用并发上限，默认每账号 1 个、全局 3 个，可通过 `FINEX_MAX_USER_TASKS` 和 `FINEX_MAX_ACTIVE_TASKS` 调整。
 
 ## PDF 导出
 
@@ -155,9 +176,11 @@ tests/          应用与前端回归测试
 docs/           开发、排障与设计说明
 ```
 
+下一版前端的模块划分、客户数据隔离与迁移验收见 [React 前端架构设计](docs/frontend-architecture.md)。
+
 ### 本地检查
 
-CI 使用 Python 3.10、Node.js 22 和 uv 0.8.12，在 PR 及 `v2.0` 推送后运行离线检查，无需真实模型密钥。
+CI 使用 Python 3.10、Node.js 22 和 uv 0.8.12，在 PR 及 `v2.0` 推送后并行运行前端和后端检查，无需真实模型密钥。两组均通过时，`checks` 才会通过。浏览器测试失败时可从 GitHub Actions 下载 Playwright trace。
 在激活的虚拟环境中执行：
 
 ```bash
@@ -165,24 +188,41 @@ python -m pip install -r requirements-test.txt
 python scripts/run_ci_tests.py app
 node --check frontend/workbench.js
 node --test tests/frontend/test_workbench.cjs tests/frontend/test_workbench_chart.cjs
+npm ci --prefix frontend
+npm run check --prefix frontend
+npm exec --prefix frontend -- playwright install chromium
+npm run test:browser --prefix frontend
 uv sync --locked --directory mcp-server --python 3.10
 uv run --locked --no-sync --directory mcp-server python ../scripts/run_ci_tests.py mcp
 ```
 
 完整检查范围见 [CI 设计](docs/ci-design.md)，运行时版本验证见 [开发与排障说明](docs/development.md)。
 
+改动 FastAPI 请求或响应契约后，从项目根目录刷新前端类型。双账号集成测试使用 `FINEX_TEST_DATABASE_URL` 指向的 PostgreSQL，并在独立的临时 schema 中运行。
+
+```bash
+python -m scripts.export_openapi .runtime/openapi.json
+npm run api:generate --prefix frontend
+```
+
 ### API
 
-启动后访问 [交互式 API 文档](http://localhost:8100/docs) 查看参数与接口。发起研究的示例：
+先在 `POST /api/session` 发送含 `username` 和 `password` 的 JSON，并设置与服务入口相同的 `Origin`。保留响应的会话 Cookie 和 `csrf_token`。`GET /api/session` 可再次读取当前会话的 `csrf_token`。发起研究、重试、删除和退出时，写请求同时发送 `Origin` 和 `X-CSRF-Token`。接口参数见 [交互式 API 文档](http://127.0.0.1:8100/docs)。
 
 ```http
 POST /api/analyze
+Origin: http://127.0.0.1:8100
+Cookie: finex_session=<session-id>
+X-CSRF-Token: <csrf-token>
+Idempotency-Key: <unique-submission-id>
 Content-Type: application/json
 
 {"query": "比亚迪"}
 ```
 
 响应返回 `analysis_id`，通过 `/api/status/{analysis_id}` 查询进度，通过 `/api/result/{analysis_id}` 获取结果；健康检查为 `/api/health`。
+
+每次新研究使用新的 `Idempotency-Key`。如果提交响应丢失，手动重试时沿用同一标识和查询，服务端会返回原任务 ID。并发达到上限时返回 `429`，可稍后重试。
 
 ## 免责声明
 

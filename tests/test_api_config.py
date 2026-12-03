@@ -15,7 +15,9 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from unittest.mock import patch, MagicMock, AsyncMock
+from uuid import uuid4
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PROJECT_ROOT)
@@ -147,7 +149,10 @@ class TestPostApiConfig(unittest.TestCase):
                 llm.return_value.ainvoke = AsyncMock(return_value=MagicMock(content="ok"))
                 llm.return_value.bind_tools.return_value.ainvoke = AsyncMock(return_value=MagicMock(tool_calls=[{"name": "finex_connectivity_probe", "args": {"value": "ok"}, "id": "1"}]))
                 check = self.client.post("/api/config/profiles/B/test", json={"model": "b-preview"})
-                self.assertTrue(check.json()["ok"])
+                result = check.json()
+                self.assertTrue(result["ok"])
+                self.assertEqual(result["checks"]["chat"]["status"], "passed")
+                self.assertEqual(result["checks"]["tools"]["status"], "passed")
                 self.assertEqual(llm.call_args.kwargs["api_key"], alternate["api_key"])
                 self.assertEqual(llm.call_args.kwargs["model"], "b-preview")
                 self.assertEqual(self.client.post("/api/config/profiles/B/test", json={
@@ -175,11 +180,14 @@ class TestPostApiConfig(unittest.TestCase):
             self.assertEqual(response.json()['profiles']['A']['masked_api_key'], 'sk-***1234')
             self.assertEqual(response.json()['profiles']['B']['masked_api_key'], 'sk-***5678')
             self.assertNotIn(a['api_key'], response.text)
+            self.assertNotIn(b['api_key'], response.text)
             self.assertEqual(self.client.put('/api/config/profiles/A?activate=true', json={'model': 'updated'}).status_code, 200)
             self.assertEqual(os.environ['OPENAI_COMPATIBLE_API_KEY'], a['api_key'])
 
     def test_running_analysis_keeps_original_provider_when_profile_changes(self):
         from src.utils.api_settings import current_api_settings
+
+        principal = self.server.ActiveSession(uuid4(), "fixture", "offline-session", datetime.now(timezone.utc))
 
         async def scenario():
             entered = asyncio.Event()
@@ -202,10 +210,10 @@ class TestPostApiConfig(unittest.TestCase):
                 api_key="b-key", base_url="https://b.example/v1", model="b-model")
             with patch.object(self.server, "run_analysis_workflow", side_effect=analyze):
                 await self.server.save_api_profile("A", a, activate=True)
-                await self.server.start_analysis(self.server.AnalyzeRequest(query="600900"))
+                await self.server.start_analysis(self.server.AnalyzeRequest(query="600900"), principal)
                 await asyncio.wait_for(entered.wait(), timeout=2)
                 await self.server.save_api_profile("B", b, activate=True)
-                await self.server.start_analysis(self.server.AnalyzeRequest(query="600900 B"))
+                await self.server.start_analysis(self.server.AnalyzeRequest(query="600900 B"), principal)
                 switched.set()
                 await asyncio.wait_for(done.wait(), timeout=2)
             self.assertEqual(seen, {"600900": ("a-model", "a-model"), "600900 B": ("b-model", "b-model")})

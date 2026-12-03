@@ -5,8 +5,10 @@ import json
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
@@ -22,9 +24,18 @@ from src.utils import pdf_converter
 class TestAnalysisSessionApi(unittest.TestCase):
     def setUp(self):
         server.analysis_sessions.clear()
+        principal = server.ActiveSession(uuid4(), "fixture", "offline-session", datetime.now(timezone.utc))
+        patcher = patch.dict(server.app.dependency_overrides, {
+            server.require_session: lambda: principal, server.get_task_store: lambda: None,
+        })
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.client = TestClient(server.app, base_url="http://localhost", client=("127.0.0.1", 50000))
+        self.client.headers.update({"Origin": "http://localhost", "X-CSRF-Token": principal.public().csrf_token})
+        self.addCleanup(self.client.close)
         self.session = server.AnalysisStatus(
             analysis_id="session1",
+            owner_id=principal.user_id,
             status="running",
             progress={
                 "fundamental": "completed",
@@ -72,12 +83,25 @@ class TestAnalysisSessionApi(unittest.TestCase):
             self.session.status = "completed"
             self.session.result = {"report_path": str(report)}
             report.with_suffix(".pdf.status.json").write_text(
-                json.dumps({"status": "failed", "message": "缺少 XeLaTeX/Tectonic"}), encoding="utf-8",
+                json.dumps({"status": "failed", "message": f"Tectonic failure: {report}"}), encoding="utf-8",
             )
             response = self.client.get("/api/report-pdf/session1")
+            status = self.client.get("/api/report-pdf/session1/status")
         self.assertEqual(response.status_code, 500)
+        self.assertEqual(status.json(), {"status": "failed"})
         self.assertEqual(response.json()["detail"]["status"], "failed")
         self.assertIn("Tectonic", response.json()["detail"]["message"])
+        self.assertNotIn(str(report), response.json()["detail"]["message"])
+
+    def test_status_keeps_provider_diagnostics_server_side(self):
+        diagnostic = "provider rejected secret-credential reading /local/report.md"
+        server.record_agent_result(self.session, "summary", {"data": {"summary_error": diagnostic}})
+        server.finish_analysis_session(self.session)
+        response = self.client.get("/api/status/session1")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("secret-credential", response.text)
+        self.assertNotIn("/local/report.md", response.text)
+        self.assertIn("重试", response.json()["error"])
 
     def test_pdf_pending_and_success_keep_existing_download_contract(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -87,12 +111,40 @@ class TestAnalysisSessionApi(unittest.TestCase):
             pending = self.client.get("/api/report-pdf/session1")
             self.assertEqual(pending.status_code, 404)
             self.assertEqual(pending.json()["detail"]["status"], "pending")
+            status_url = "/api/report-pdf/session1/status"
+            self.assertEqual(self.client.get(status_url).json(), {"status": "pending"})
             content = b"%PDF-1.7\ncomplete report\n%%EOF\n"
             report.with_suffix(".pdf").write_bytes(content)
             ready = self.client.get("/api/report-pdf/session1")
             self.assertEqual(ready.status_code, 200)
             self.assertEqual(ready.content, content)
             self.assertEqual(ready.headers["content-type"], "application/pdf")
+            self.assertTrue(ready.headers["content-disposition"].startswith("attachment;"))
+            streamed = self.client.get("/api/report-pdf/session1?attachment=false")
+            self.assertTrue(streamed.headers["content-disposition"].startswith("inline;"))
+            self.assertEqual(streamed.content, content)
+            ready_status = self.client.get(status_url)
+            self.assertEqual(ready_status.json(), {"status": "ready"})
+            self.assertEqual(ready_status.headers["cache-control"], "no-store")
+            self.assertNotIn("content-disposition", ready_status.headers)
+            probe = self.client.get("/api/report-pdf/session1", headers={"Range": "bytes=0-0"})
+            self.assertEqual(probe.status_code, 206)
+            self.assertEqual(probe.headers["content-range"], f"bytes 0-0/{len(content)}")
+            self.assertEqual(probe.content, content[:1])
+
+    def test_pdf_status_accounts_for_publication_during_the_file_check(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "report.md"
+            self.session.status = "completed"
+            self.session.result = {"report_path": str(report)}
+
+            def publish(_report):
+                report.with_suffix(".pdf").write_bytes(b"%PDF-1.7\n")
+                return {"status": "ready"}
+
+            with patch.object(server, "get_pdf_status", side_effect=publish):
+                response = self.client.get("/api/report-pdf/session1/status")
+            self.assertEqual(response.json(), {"status": "ready"})
 
     def test_invalid_agent_result_is_failed_instead_of_completed(self):
         for agent_key, (result_key, _) in server.AGENT_RESULT_KEYS.items():
@@ -478,11 +530,11 @@ class TestAnalysisSessionApi(unittest.TestCase):
                 try:
                     # The queued job must block deletion even before it starts.
                     with self.assertRaises(server.HTTPException) as queued:
-                        await server.delete_analysis_history("session1")
+                        server.delete_memory_analysis(self.session)
                     self.assertEqual(queued.exception.status_code, 409)
                     self.assertTrue(await asyncio.to_thread(entered.wait, 5))
                     with self.assertRaises(server.HTTPException) as caught:
-                        await server.delete_analysis_history("session1")
+                        server.delete_memory_analysis(self.session)
                     self.assertEqual(caught.exception.status_code, 409)
                     self.assertTrue(report.exists())
                     self.assertIn("session1", server.analysis_sessions)
@@ -490,8 +542,7 @@ class TestAnalysisSessionApi(unittest.TestCase):
                     release.set()
                     await task
                 self.assertTrue(pdf.exists())
-                response = await server.delete_analysis_history("session1")
-                self.assertEqual(response["status"], "deleted")
+                server.delete_memory_analysis(self.session)
                 self.assertFalse(pdf.exists())
                 self.assertFalse(report.exists())
         with tempfile.TemporaryDirectory() as directory:

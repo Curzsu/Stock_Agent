@@ -14,11 +14,15 @@ if sys.platform == 'win32':
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     sys.stderr.reconfigure(encoding='utf-8', errors='replace')
 import re
+import shutil
 import tempfile
+from contextlib import asynccontextmanager
 from ipaddress import ip_address
-from datetime import datetime, timedelta
-from typing import Optional, Dict, Any, Literal
+from datetime import date, datetime, timedelta
+from typing import Annotated, Optional, Dict, Any, Literal
 from pathlib import Path
+from stat import S_ISREG
+from uuid import UUID, uuid4
 
 # Add project root and Financial-MCP-Agent to path
 project_root = Path(__file__).parent.parent
@@ -26,16 +30,18 @@ sys.path.insert(0, str(project_root))
 sys.path.insert(0, str(project_root / "agents"))
 
 import asyncio
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import HTMLResponse, FileResponse
+from fastapi.responses import HTMLResponse, FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
 import baostock as bs
 
 # Import agent system components
 from dotenv import dotenv_values, load_dotenv
-from src.utils.api_settings import API_ENV_KEYS, ApiSettings, current_api_settings, use_api_settings
+from src.utils.api_settings import API_ENV_KEYS, ApiSettings, current_api_settings, current_summary_mode, use_api_settings
 # Load .env from agents folder
 env_path = Path(__file__).parent.parent / "agents" / ".env"
 load_dotenv(env_path, override=True)
@@ -67,6 +73,16 @@ from src.utils.pdf_converter import derive_pdf_path, get_pdf_status, is_pdf_gene
 from src.utils.stock_extractor import extract_stock_info, COMPANY_CODE_MAP
 from src.utils.agent_output import require_analysis_text
 from backend.market_data import fetch_stock_market
+from backend.accounts import (
+    SESSION_ERRORS, ActiveSession, CreateUserRequest, OperatorUser, create_operator_user, disable_operator_user,
+    list_operator_users, require_same_origin, require_session, require_session_write, router as session_router,
+)
+from backend.tasks import ACTIVE_STATUSES, RunnerReplaced, TaskDatabaseError, TaskStore
+from backend.api_models import (
+    AnalysisCreated, AnalysisDeleted, AnalysisHistory, AnalysisPartial, AnalysisReport,
+    AnalysisRetry, AnalysisStatusResponse, ApiError, IndexMarketResponse, MarketError,
+    OperatorTasks, PdfAvailability, PdfError, PdfState, StockMarketResponse,
+)
 
 # Import MCP cleanup function
 from src.tools.mcp_client import close_mcp_client_sessions
@@ -94,15 +110,47 @@ BAOSTOCK_TIMEOUT_SECONDS = float(os.getenv("BAOSTOCK_TIMEOUT_SECONDS", "30"))
 # FastAPI Application Setup
 # ============================================================================
 
+@asynccontextmanager
+async def lifespan(application: FastAPI):
+    store = TaskStore.from_environment() if os.getenv("DATABASE_URL") else None
+    runner = None
+    started = False
+    try:
+        if store is not None:
+            runner = await asyncio.to_thread(store.claim_runner)
+            pending_cleanup = await asyncio.to_thread(store.recover)
+            for entry in pending_cleanup:
+                try:
+                    await asyncio.to_thread(store.finish_cleanup, entry["owner_id"], entry["id"], delete_task_directory)
+                except HTTPException:
+                    print(f"Warning: unfinished report cleanup for {entry['id']}")
+        application.state.task_store = store
+        started = True
+        yield
+    finally:
+        try:
+            if started:
+                if pending_admissions:
+                    await asyncio.gather(*pending_admissions, return_exceptions=True)
+                jobs = tuple(managed_jobs)
+                for job in jobs:
+                    job.cancel()
+                await asyncio.gather(*jobs, return_exceptions=True)
+                application.state.task_store = None
+                await _shutdown_cleanup_mcp()
+        finally:
+            if runner is not None:
+                await asyncio.to_thread(runner.close)
+
+
 app = FastAPI(
     title="FINEX API",
     description="Financial Analysis AI Agent System API",
-    version="1.0.0"
+    version="1.0.0",
+    lifespan=lifespan,
 )
 
-# CORS: 前端用纯 fetch 无凭证（无 cookie/Authorization），allow_credentials
-# 设为 False。allow_origins=["*"] + allow_credentials=True 违反 CORS 规范，
-# 且 Starlette 会回显任意源+凭证头，放大安全面。
+# Browser sessions use the same-origin API, including behind the Vite proxy.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -110,9 +158,31 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(session_router)
 
 
-@app.on_event("shutdown")
+@app.middleware("http")
+async def mark_private_responses(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path in {"/api/session", "/api/analyze", "/api/history"} or path.startswith((
+        "/api/status/", "/api/analysis/", "/api/result/", "/api/report-pdf/", "/api/history/",
+        "/api/ops/", "/api/config",
+    )):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.exception_handler(RequestValidationError)
+async def validate_request_response(request: Request, exc: RequestValidationError):
+    if request.url.path == "/api/session" and request.method == "POST":
+        return JSONResponse({"detail": "用户名或密码格式无效"}, status_code=422)
+    if request.url.path == "/api/ops/users" and request.method == "POST":
+        return JSONResponse({"detail": "用户名须为 1–64 位字母、数字、点、下划线或连字符，密码须为 12–256 个字符"},
+                            status_code=422)
+    return await request_validation_exception_handler(request, exc)
+
+
 async def _shutdown_cleanup_mcp():
     """应用关停时统一清理 MCP 客户端缓存状态。
 
@@ -303,8 +373,7 @@ async def retry_agent_and_summary(
     summarizer=None,
 ) -> None:
     session = analysis_sessions[analysis_id]
-    state = AgentState(messages=[], data=session.initial_data,
-                       metadata={"analysis_id": analysis_id, "retry": agent_key})
+    state = AgentState(messages=[], data=session.initial_data, metadata=report_metadata_for(session, retry=agent_key))
     async with research_scope():
         with analysis_trace(state, operation="retry") as run:
             await _retry_agent_and_summary(analysis_id, agent_key, selected_agent, summarizer)
@@ -331,7 +400,7 @@ async def _retry_agent_and_summary(
             state = AgentState(
                 messages=[],
                 data={**session.initial_data, **session.partial_results},
-                metadata={"analysis_id": analysis_id, "retry": agent_key},
+                metadata=report_metadata_for(session, retry=agent_key),
             )
             if session.agent_details[agent_key]["status"] != "running":
                 mark_agent_status(session, agent_key, "running")
@@ -340,6 +409,7 @@ async def _retry_agent_and_summary(
             if session.agent_details[agent_key]["status"] == "failed":
                 finish_analysis_session(session)
                 return
+            await checkpoint_analysis(session)
 
         summary_data = {**session.initial_data, **session.partial_results}
         for key in RETRYABLE_AGENTS:
@@ -349,10 +419,11 @@ async def _retry_agent_and_summary(
         summary_state = AgentState(
             messages=[],
             data=summary_data,
-            metadata={"analysis_id": analysis_id, "retry": agent_key},
+            metadata=report_metadata_for(session, retry=agent_key),
         )
         active_agent = "summary"
         mark_agent_status(session, "summary", "running")
+        await checkpoint_analysis(session)
         summary_result = await invoke_agent(summary_fn, summary_state, "summary")
         record_agent_result(session, "summary", summary_result)
         rebuild_session_result(session, (summary_result or {}).get("data", {}))
@@ -386,6 +457,7 @@ class AnalyzeRequest(BaseModel):
 class AnalysisStatus(BaseModel):
     """Status model for tracking analysis progress"""
     analysis_id: str
+    owner_id: UUID | None = None
     status: str  # 'pending', 'running', 'completed', 'error'
     progress: Dict[str, str]  # agent_name -> status
     start_time: Optional[str] = None
@@ -400,6 +472,9 @@ class AnalysisStatus(BaseModel):
     initial_data: Dict[str, Any] = Field(default_factory=dict)
     api_profile: Optional[str] = None
     _api_settings: ApiSettings = PrivateAttr(default_factory=current_api_settings)
+    _summary_mode: str = PrivateAttr(default_factory=current_summary_mode)
+    _store: TaskStore | None = PrivateAttr(default=None)
+    _checkpoint_lock: asyncio.Lock = PrivateAttr(default_factory=asyncio.Lock)
 
 
 class ApiConfigRequest(BaseModel):
@@ -417,6 +492,12 @@ def require_local_config_access(request: Request) -> None:
 def require_local_history_access(request: Request) -> None:
     """Only the local operator may permanently delete generated reports."""
     require_local_page_access(request, "删除研报仅允许通过本机页面操作")
+
+
+def require_local_ops(request: Request) -> None:
+    require_local_page_access(request, "运维仅允许通过本机页面操作")
+    if request.method != "GET":
+        require_same_origin(request)
 
 
 def require_local_page_access(request: Request, message: str) -> None:
@@ -512,6 +593,179 @@ def _env_assignment(key: str, value: str) -> str:
 # ============================================================================
 
 analysis_sessions: Dict[str, AnalysisStatus] = {}
+managed_jobs: set[asyncio.Task] = set()
+pending_admissions: set[asyncio.Task] = set()
+STORAGE_ERRORS = {**SESSION_ERRORS, 500: {"model": ApiError}}
+TASK_ERRORS = {**STORAGE_ERRORS, 404: {"model": ApiError}}
+ADMISSION_ERRORS = {409: {"model": ApiError}, 429: {"model": ApiError}}
+
+
+def get_task_store(request: Request) -> TaskStore:
+    store = getattr(request.app.state, "task_store", None)
+    if store is None:
+        raise HTTPException(503, "任务数据库未配置或服务尚未就绪")
+    return store
+
+
+TaskStorage = Annotated[TaskStore | None, Depends(get_task_store)]
+
+
+def public_analysis_error(session: AnalysisStatus) -> str | None:
+    error = session.error
+    if error and error.startswith("汇总报告生成失败"):
+        return "汇总报告生成失败，可重试汇总（已完成的分析会保留）。"
+    if error and error.startswith("行情数据服务（baostock）"):
+        return error.partition("：")[0]
+    return error
+
+
+def public_agent_details(session: AnalysisStatus) -> dict:
+    return {
+        key: {**detail, "error": "该维度未取得有效结果，可在研究结束后重试。" if detail.get("error") else None}
+        for key, detail in session.agent_details.items()
+    }
+
+
+def task_snapshot(session: AnalysisStatus) -> dict:
+    snapshot = session.model_dump(mode="json", exclude={"analysis_id", "owner_id", "status"})
+    snapshot.update(error=public_analysis_error(session), agent_details=public_agent_details(session))
+    if snapshot["result"] is not None:
+        for key in ("report_path", "pdf_path", "pdf_available", "pdf_status"):
+            snapshot["result"].pop(key, None)
+    return snapshot
+
+
+async def task_db_call(call, *args):
+    """Let an in-flight transaction finish before releasing the executor on shutdown."""
+    transaction = asyncio.create_task(asyncio.to_thread(call, *args))
+    try:
+        return await asyncio.shield(transaction)
+    except asyncio.CancelledError:
+        await asyncio.gather(transaction, return_exceptions=True)
+        raise
+
+
+async def checkpoint_analysis(session: AnalysisStatus, report=None):
+    if session._store is not None:
+        async with session._checkpoint_lock:
+            await task_db_call(session._store.checkpoint, session.analysis_id, session.owner_id, session.status,
+                               task_snapshot(session), report)
+
+
+def pdf_file_ready(pdf_path: str) -> bool:
+    try:
+        file = os.stat(pdf_path)
+    except OSError:
+        return False
+    return S_ISREG(file.st_mode) and file.st_size > 0
+
+
+def report_state(markdown_path: str) -> str:
+    if pdf_file_ready(derive_pdf_path(markdown_path)):
+        return "ready"
+    if is_pdf_generation_running(markdown_path):
+        return "pending"
+    return "failed" if get_pdf_status(markdown_path)["status"] == "failed" else "unavailable"
+
+
+def publish_report_metadata(session: AnalysisStatus):
+    if session.status not in {"completed", "degraded"} or not session.result:
+        return None
+    report_path = session.result.get("report_path")
+    if not report_path:
+        return None
+    store = session._store
+    report_date = session.result.get("analysis_date") or None
+    return (
+        session.result.get("stock_code", ""), date.fromisoformat(report_date) if report_date is not None else None,
+        store.relative_path(session.analysis_id, report_path),
+        store.relative_path(session.analysis_id, derive_pdf_path(report_path)), report_state(report_path),
+    )
+
+
+async def retry_database_write(call, *args):
+    while True:
+        try:
+            return await call(*args)
+        except TaskDatabaseError as exc:
+            if not exc.retryable:
+                raise
+            await asyncio.sleep(1)
+
+
+async def run_managed_job(session: AnalysisStatus, operation, *args):
+    report = None
+    try:
+        try:
+            with use_api_settings(session._api_settings, summary_mode=session._summary_mode):
+                await asyncio.wait_for(operation(session.analysis_id, *args),
+                                       timeout=WORKFLOW_TIMEOUT_SECONDS + 2 * BAOSTOCK_TIMEOUT_SECONDS)
+            if session.status in ACTIVE_STATUSES:
+                raise RuntimeError("研究流程未返回终态")
+            report = publish_report_metadata(session)
+        except Exception as exc:
+            print(f"Warning: analysis {session.analysis_id} failed ({type(exc).__name__})")
+            session.status = "error"
+            session.error = "研究执行失败，请查看本机服务日志后重试。"
+            session.end_time = datetime.now().isoformat()
+            session.current_task = None
+        try:
+            await retry_database_write(checkpoint_analysis, session, report)
+        except TaskDatabaseError as exc:
+            print(f"Warning: analysis {session.analysis_id} publication failed ({type(exc.__cause__).__name__})")
+            await retry_database_write(task_db_call, session._store.fail_checkpoint, session.analysis_id, session.owner_id)
+            return
+    except RunnerReplaced:
+        return
+    finally:
+        if analysis_sessions.get(session.analysis_id) is session:
+            analysis_sessions.pop(session.analysis_id)
+
+    if report is not None and report[-1] == "pending":
+        markdown_path = str(session._store.artifact_path(session.analysis_id, report[2]))
+        while is_pdf_generation_running(markdown_path):
+            await asyncio.sleep(0.5)
+        try:
+            await retry_database_write(task_db_call, session._store.update_pdf, session.analysis_id,
+                                       report[2], report_state(markdown_path))
+        except RunnerReplaced:
+            return
+
+
+def launch_job(session: AnalysisStatus, operation, *args):
+    analysis_sessions[session.analysis_id] = session
+    if session._store is None:
+        with use_api_settings(session._api_settings, summary_mode=session._summary_mode):
+            asyncio.create_task(operation(session.analysis_id, *args))
+        return
+    task = asyncio.create_task(run_managed_job(session, operation, *args))
+    managed_jobs.add(task)
+    task.add_done_callback(managed_jobs.discard)
+
+
+async def complete_admission(operation):
+    task = asyncio.create_task(operation)
+    pending_admissions.add(task)
+    task.add_done_callback(pending_admissions.discard)
+    return await asyncio.shield(task)
+
+
+def report_metadata_for(session: AnalysisStatus, **extra) -> dict:
+    metadata = {"analysis_id": session.analysis_id, **extra}
+    if session._store is not None:
+        metadata["report_dir"] = str(session._store.task_directory(session.analysis_id))
+    return metadata
+
+
+async def require_owned_analysis(
+    analysis_id: str, principal: Annotated[ActiveSession, Depends(require_session)], store: TaskStorage,
+) -> AnalysisStatus:
+    if store is not None:
+        return AnalysisStatus.model_validate(await task_db_call(store.get, principal.user_id, analysis_id))
+    session = analysis_sessions.get(analysis_id)
+    if session is None or session.owner_id != principal.user_id:
+        raise HTTPException(status_code=404, detail="Analysis not found")
+    return session
 
 # ============================================================================
 # Helper Functions
@@ -561,6 +815,7 @@ async def run_analysis_workflow(analysis_id: str, query: str):
     session.start_time = datetime.now().isoformat()
 
     try:
+        await checkpoint_analysis(session)
         # Extract stock info
         company_name, stock_code = extract_stock_info(query)
         session.company_name = company_name or query
@@ -658,15 +913,17 @@ async def run_analysis_workflow(analysis_id: str, query: str):
         initial_state = AgentState(
             messages=[],
             data=initial_data,
-            metadata={"analysis_id": analysis_id}
+            metadata=report_metadata_for(session)
         )
 
         # Build workflow（共享工厂，与 main.py 共用同一拓扑）
         async def _progress_cb(agent_key, status):
             mark_agent_status(session, agent_key, status)
+            await checkpoint_analysis(session)
 
         async def _result_cb(agent_key, result):
             record_agent_result(session, agent_key, result)
+            await checkpoint_analysis(session)
 
         app_workflow = build_workflow(
             fundamental_agent=fundamental_agent,
@@ -686,6 +943,7 @@ async def run_analysis_workflow(analysis_id: str, query: str):
             "news": "running",
             "summary": "waiting"
         }
+        await checkpoint_analysis(session)
 
         # Execute workflow
         # 加总超时兜底：即使某个环节（LLM 调用、MCP/baostock 工具、ReAct 死循环）
@@ -717,9 +975,10 @@ async def run_analysis_workflow(analysis_id: str, query: str):
         session.error = f"行情数据服务（baostock）暂时不可用，请稍后重试：{e}"
         session.end_time = datetime.now().isoformat()
 
-    except Exception as e:
+    except Exception as exc:
+        print(f"Warning: analysis {analysis_id} failed ({type(exc).__name__})")
         session.status = "error"
-        session.error = str(e)
+        session.error = "研究执行失败，请查看本机服务日志后重试。"
         session.end_time = datetime.now().isoformat()
 
     finally:
@@ -739,16 +998,18 @@ async def serve_frontend():
         return HTMLResponse(content=frontend_path.read_text(encoding="utf-8"))
     raise HTTPException(status_code=404, detail="Frontend not found")
 
-@app.post("/api/analyze")
-async def start_analysis(request: AnalyzeRequest):
+@app.post("/api/analyze", response_model=AnalysisCreated, responses={**STORAGE_ERRORS, **ADMISSION_ERRORS})
+async def start_analysis(
+    request: AnalyzeRequest, principal: ActiveSession = Depends(require_session_write), store: TaskStorage = None,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key", pattern=r"^[!-~]{1,128}$")] = None,
+):
     """Start a new analysis task"""
-    import uuid
-
-    analysis_id = str(uuid.uuid4())[:8]
+    analysis_id = uuid4().hex
 
     # Create session
     session = AnalysisStatus(
         analysis_id=analysis_id,
+        owner_id=principal.user_id,
         status="pending",
         progress={
             "fundamental": "waiting",
@@ -761,59 +1022,53 @@ async def start_analysis(request: AnalyzeRequest):
         api_profile=active_profile(),
     )
 
-    analysis_sessions[analysis_id] = session
+    async def admit():
+        if store is not None:
+            task_id, created = await task_db_call(
+                store.create, analysis_id, principal.user_id, idempotency_key, request.query, task_snapshot(session),
+                session.api_profile, (*session._api_settings, session._summary_mode),
+            )
+            if not created:
+                return task_id
+            session._store = store
+        launch_job(session, run_analysis_workflow, request.query)
+        return analysis_id
 
-    # 用 asyncio.create_task 在事件循环上并发调度,而非 BackgroundTasks。
-    # BackgroundTasks 会在响应发送后 await 该协程,期间阻塞事件循环,
-    # 导致 /api/status 轮询请求无法被处理(服务器看起来"卡住")。
-    # create_task 让工作流与请求处理并发执行,轮询能正常响应。
-    with use_api_settings(session._api_settings):
-        asyncio.create_task(run_analysis_workflow(analysis_id, request.query))
+    persisted_id = await complete_admission(admit()) if store is not None else await admit()
 
     return {
-        "analysis_id": analysis_id,
+        "analysis_id": persisted_id,
         "status": "started",
         "message": f"Analysis started for: {request.query}"
     }
 
-@app.get("/api/status/{analysis_id}")
-async def get_analysis_status(analysis_id: str):
+@app.get("/api/status/{analysis_id}", response_model=AnalysisStatusResponse, responses=TASK_ERRORS)
+async def get_analysis_status(session: AnalysisStatus = Depends(require_owned_analysis)):
     """Get the current status of an analysis"""
-    if analysis_id not in analysis_sessions:
-        raise HTTPException(status_code=404, detail="Analysis not found")
-
-    session = analysis_sessions[analysis_id]
     return {
         "analysis_id": session.analysis_id,
         "status": session.status,
         "progress": session.progress,
         "start_time": session.start_time,
         "end_time": session.end_time,
-        "error": session.error,
-        "agent_details": session.agent_details,
+        "error": public_analysis_error(session),
+        "agent_details": public_agent_details(session),
         "current_task": session.current_task,
         "company_name": session.company_name,
         "stock_code": session.initial_data.get("stock_code"),
     }
 
 
-@app.get("/api/analysis/{analysis_id}/partial")
-async def get_partial_results(analysis_id: str):
+@app.get("/api/analysis/{analysis_id}/partial", response_model=AnalysisPartial,
+         response_model_exclude_unset=True, responses=TASK_ERRORS)
+async def get_partial_results(session: AnalysisStatus = Depends(require_owned_analysis)):
     """Return analysis dimensions that have completed so far."""
-    session = analysis_sessions.get(analysis_id)
-    if session is None:
-        raise HTTPException(status_code=404, detail="Analysis not found")
-    return {"analysis_id": analysis_id, "results": session.partial_results}
+    return {"analysis_id": session.analysis_id, "results": session.partial_results}
 
 
-@app.post("/api/analysis/{analysis_id}/retry/{agent_key}", status_code=202)
-async def retry_failed_agent(analysis_id: str, agent_key: str):
-    """Schedule a retry for one failed analysis dimension."""
+def prepare_analysis_retry(session: AnalysisStatus, agent_key: str) -> None:
     if agent_key not in {*RETRYABLE_AGENTS, "summary"}:
         raise HTTPException(status_code=422, detail="Unknown analysis agent")
-    session = analysis_sessions.get(analysis_id)
-    if session is None:
-        raise HTTPException(status_code=404, detail="Analysis not found")
     if session.status not in {"completed", "degraded", "error"}:
         raise HTTPException(status_code=409, detail="Wait for the current workflow to finish before retrying")
     if any(
@@ -835,53 +1090,87 @@ async def retry_failed_agent(analysis_id: str, agent_key: str):
     session.status = "running"
     session.error = None
     session.end_time = None
-    with use_api_settings(session._api_settings):
-        asyncio.create_task(retry_agent_and_summary(analysis_id, agent_key))
+
+
+@app.post("/api/analysis/{analysis_id}/retry/{agent_key}", status_code=202, response_model=AnalysisRetry,
+          responses={**TASK_ERRORS, **ADMISSION_ERRORS, 422: {"model": ApiError}})
+async def retry_failed_agent(
+    analysis_id: str, agent_key: str, principal: Annotated[ActiveSession, Depends(require_session_write)],
+    store: TaskStorage,
+):
+    """Reserve capacity and retry a failed dimension using its original model settings."""
+    def prepare(data):
+        session = AnalysisStatus.model_validate(data)
+        prepare_analysis_retry(session, agent_key)
+        return session, task_snapshot(session)
+
+    async def admit():
+        if store is None:
+            session = await require_owned_analysis(analysis_id, principal, store)
+            prepare_analysis_retry(session, agent_key)
+        else:
+            session, settings = await task_db_call(store.retry, principal.user_id, analysis_id, prepare)
+            session._store = store
+            secret, url, model, session._summary_mode = settings
+            session._api_settings = ApiSettings(secret, url, model)
+        launch_job(session, retry_agent_and_summary, agent_key)
+
+    if store is None:
+        await admit()
+    else:
+        await complete_admission(admit())
     return {"analysis_id": analysis_id, "agent": agent_key, "status": "retrying"}
 
-@app.get("/api/result/{analysis_id}")
-async def get_analysis_result(analysis_id: str):
+@app.get("/api/result/{analysis_id}", response_model=AnalysisReport | None, response_model_exclude_unset=True,
+         responses={**TASK_ERRORS, 400: {"model": ApiError}})
+async def get_analysis_result(session: AnalysisStatus = Depends(require_owned_analysis)):
     """Get the full result of a completed analysis"""
-    if analysis_id not in analysis_sessions:
-        raise HTTPException(status_code=404, detail="Analysis not found")
-
-    session = analysis_sessions[analysis_id]
 
     if session.status not in {"completed", "degraded"}:
         raise HTTPException(status_code=400, detail=f"Analysis not completed. Current status: {session.status}")
 
     return session.result
 
-@app.get("/api/report-pdf/{analysis_id}")
-async def download_report_pdf(analysis_id: str):
-    """Download the PDF report for a completed analysis.
-
-    Only complete PDFs are published. Distinguish a failed build from a pending
-    background job so the frontend can stop polling on missing tools or TeX errors.
-    """
-    if analysis_id not in analysis_sessions:
-        raise HTTPException(status_code=404, detail="Analysis not found")
-
-    session = analysis_sessions[analysis_id]
-
+def resolve_report_pdf(session: AnalysisStatus) -> str | PdfState:
     if session.status not in {"completed", "degraded"}:
         raise HTTPException(status_code=400, detail=f"Analysis not completed. Current status: {session.status}")
 
-    # Get report_path from result
-    report_path = ""
-    if session.result:
-        report_path = session.result.get("report_path", "")
-
+    report_path = (session.result or {}).get("report_path")
     if not report_path:
-        raise HTTPException(status_code=404, detail={"status": "unavailable", "message": "No report file found"})
-
-    # Derive PDF path from MD path (file-system-based approach)
-    # reports/md/xxx.md -> reports/pdf/xxx.pdf (shared helper)
+        return PdfState(status="unavailable", message="No report file found")
     pdf_path = derive_pdf_path(report_path)
 
-    if not os.path.exists(pdf_path):
-        status = get_pdf_status(report_path)
-        raise HTTPException(status_code=500 if status["status"] == "failed" else 404, detail=status)
+    if pdf_file_ready(pdf_path):
+        return pdf_path
+    status = session.result.get("pdf_status") or get_pdf_status(report_path)["status"]
+    if status == "failed":
+        return PdfState(status="failed", message="PDF 生成失败，请在本机检查 Pandoc 与 XeLaTeX/Tectonic 日志。")
+    if status == "pending":
+        return PdfState(status="pending", message="PDF 正在生成。")
+    if pdf_file_ready(pdf_path):
+        return pdf_path
+    return PdfState(status="unavailable", message="PDF 文件不可用。")
+
+
+@app.get("/api/report-pdf/{analysis_id}/status", response_model=PdfAvailability,
+         responses={**TASK_ERRORS, 400: {"model": ApiError}})
+async def get_report_pdf_status(session: AnalysisStatus = Depends(require_owned_analysis)):
+    """Check PDF availability without requesting the attachment."""
+    pdf = resolve_report_pdf(session)
+    return {"status": pdf.status if isinstance(pdf, PdfState) else "ready"}
+
+
+@app.get("/api/report-pdf/{analysis_id}", response_class=FileResponse, responses={
+    **TASK_ERRORS,
+    200: {"content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}}},
+    206: {"content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}}},
+    400: {"model": ApiError}, 404: {"model": PdfError}, 500: {"model": PdfError},
+})
+async def download_report_pdf(session: AnalysisStatus = Depends(require_owned_analysis), attachment: bool = True):
+    """Download the PDF report for a completed analysis."""
+    pdf_path = resolve_report_pdf(session)
+    if isinstance(pdf_path, PdfState):
+        raise HTTPException(500 if pdf_path.status == "failed" else 404, detail=pdf_path.model_dump())
 
     # Generate a user-friendly filename
     company_name = (session.result and session.result.get("company_name", "")) or "report"
@@ -893,16 +1182,20 @@ async def download_report_pdf(analysis_id: str):
     return FileResponse(
         path=pdf_path,
         media_type="application/pdf",
-        filename=download_name
+        filename=download_name,
+        content_disposition_type="attachment" if attachment else "inline",
     )
 
-@app.get("/api/history")
-async def get_analysis_history():
+@app.get("/api/history", response_model=AnalysisHistory, responses=STORAGE_ERRORS)
+async def get_analysis_history(principal: Annotated[ActiveSession, Depends(require_session)], store: TaskStorage):
     """Get list of recent analyses (including running tasks)"""
+    if store is not None:
+        return {"history": await task_db_call(store.history, principal.user_id)}
     history = []
-    for analysis_id, session in list(analysis_sessions.items())[-10:]:  # Last 10
+    owned = [session for session in analysis_sessions.values() if session.owner_id == principal.user_id]
+    for session in owned[-10:]:
         entry = {
-            "analysis_id": analysis_id,
+            "analysis_id": session.analysis_id,
             "company_name": (session.result and session.result.get("company_name")) or session.company_name or session.query or "Unknown",
             "stock_code": (session.result and session.result.get("stock_code")) or "",
             "analysis_date": (session.result and session.result.get("analysis_date")) or session.start_time or "",
@@ -913,14 +1206,38 @@ async def get_analysis_history():
 
     return {"history": history}
 
-@app.delete("/api/history/{analysis_id}", dependencies=[Depends(require_local_history_access)])
-@app.delete("/api/analysis/{analysis_id}", dependencies=[Depends(require_local_history_access)])
-async def delete_analysis_history(analysis_id: str):
-    """Delete a historical analysis session and its generated report files."""
-    if analysis_id not in analysis_sessions:
-        raise HTTPException(status_code=404, detail="Analysis not found")
+LOCAL_DELETE = [Depends(require_local_history_access)]
 
-    session = analysis_sessions[analysis_id]
+
+def require_idle_report_files(directory: Path):
+    if any(is_pdf_generation_running(str(path)) for path in (directory / "md").glob("*.md")):
+        raise HTTPException(409, "PDF 正在生成中，请完成后再删除研报")
+
+
+def delete_task_directory(directory: Path):
+    try:
+        if directory.exists():
+            shutil.rmtree(directory)
+    except OSError as exc:
+        raise HTTPException(500, "任务已从历史移除，文件清理未完成。可重试删除或重启服务。") from exc
+
+
+@app.delete("/api/history/{analysis_id}", dependencies=LOCAL_DELETE, response_model=AnalysisDeleted,
+            responses={**TASK_ERRORS, 409: {"model": ApiError}})
+@app.delete("/api/analysis/{analysis_id}", dependencies=LOCAL_DELETE, response_model=AnalysisDeleted,
+            responses={**TASK_ERRORS, 409: {"model": ApiError}})
+async def delete_analysis_history(
+    analysis_id: str, principal: Annotated[ActiveSession, Depends(require_session_write)], store: TaskStorage,
+):
+    """Commit the authorized deletion before removing private report files."""
+    if store is not None:
+        await task_db_call(store.delete, principal.user_id, analysis_id, require_idle_report_files, delete_task_directory)
+    else:
+        delete_memory_analysis(await require_owned_analysis(analysis_id, principal, store))
+    return {"status": "deleted", "analysis_id": analysis_id, "message": "研报已成功删除"}
+
+
+def delete_memory_analysis(session: AnalysisStatus):
     if session.status in {"running", "pending"}:
         raise HTTPException(status_code=409, detail="分析任务正在进行中，无法删除")
 
@@ -946,16 +1263,73 @@ async def delete_analysis_history(analysis_id: str):
     except OSError:
         raise HTTPException(status_code=500, detail="研报文件清理失败，历史记录已保留，请稍后重试")
 
-    del analysis_sessions[analysis_id]
-    return {
-        "status": "deleted",
-        "analysis_id": analysis_id,
-        "message": "研报已成功删除"
-    }
+    del analysis_sessions[session.analysis_id]
+
+
+LOCAL_OPS = [Depends(require_local_ops)]
+
+
+@app.get("/api/ops/users", dependencies=LOCAL_OPS, response_model=list[OperatorUser])
+def get_ops_users():
+    return list_operator_users()
+
+
+@app.post("/api/ops/users", dependencies=LOCAL_OPS, response_model=OperatorUser, status_code=201)
+def add_ops_user(credentials: CreateUserRequest):
+    return create_operator_user(credentials)
+
+
+@app.delete("/api/ops/users/{user_id}", dependencies=LOCAL_OPS, status_code=204)
+def disable_ops_user(user_id: UUID):
+    disable_operator_user(user_id)
+
+
+@app.get("/api/ops/tasks", dependencies=LOCAL_OPS, response_model=OperatorTasks)
+async def get_ops_tasks(store: TaskStorage, offset: Annotated[int, Query(ge=0)] = 0):
+    limit = 50
+    rows = await task_db_call(store.operator_tasks, offset, limit + 1)
+    return {"tasks": rows[:limit], "has_more": len(rows) > limit}
+
+
+@app.delete("/api/ops/tasks/{analysis_id}", dependencies=LOCAL_OPS, response_model=AnalysisDeleted)
+async def delete_ops_task(analysis_id: str, store: TaskStorage):
+    owner = await task_db_call(store.operator_task_owner, analysis_id)
+    await task_db_call(store.delete, owner, analysis_id, require_idle_report_files, delete_task_directory)
+    return {"status": "deleted", "analysis_id": analysis_id, "message": "研报已成功删除"}
+
 
 ProfileId = Literal["A", "B", "C", "D", "E"]
 PROFILE_IDS = ("A", "B", "C", "D", "E")
 CONFIG_FIELDS = ApiSettings._fields
+
+
+class ApiProfileView(BaseModel):
+    has_api_key: bool
+    masked_api_key: str
+    base_url: str
+    model: str
+
+
+class ApiProfilesView(BaseModel):
+    active_profile: ProfileId
+    profiles: dict[ProfileId, ApiProfileView]
+
+
+class ApiConnectivityCheck(BaseModel):
+    status: Literal["passed", "failed", "skipped"]
+    message: str
+
+
+class ApiConnectivityChecks(BaseModel):
+    chat: ApiConnectivityCheck
+    tools: ApiConnectivityCheck
+
+
+class ApiProfileTest(BaseModel):
+    ok: bool
+    message: str | None = None
+    error: str | None = None
+    checks: ApiConnectivityChecks
 
 
 def active_profile() -> ProfileId:
@@ -987,7 +1361,12 @@ def profiles_view(profiles: dict[ProfileId, ApiSettings]) -> dict:
     return {
         "active_profile": active_profile(),
         "profiles": {
-            profile: {"has_api_key": bool(settings.api_key), "masked_api_key": mask_api_key(settings.api_key), "base_url": settings.base_url, "model": settings.model}
+            profile: {
+                "has_api_key": bool(settings.api_key),
+                "masked_api_key": mask_api_key(settings.api_key),
+                "base_url": settings.base_url,
+                "model": settings.model,
+            }
             for profile, settings in profiles.items()
         },
     }
@@ -1029,12 +1408,12 @@ async def update_api_config(config: ApiConfigRequest):
     return {"status": "ok", "message": "配置已更新", **config_view(profiles[active])}
 
 
-@app.get("/api/config/profiles", dependencies=[Depends(require_local_config_access)])
+@app.get("/api/config/profiles", dependencies=[Depends(require_local_config_access)], response_model=ApiProfilesView)
 async def get_api_profiles():
     return profiles_view(read_profiles())
 
 
-@app.put("/api/config/profiles/{profile}", dependencies=[Depends(require_local_config_access)])
+@app.put("/api/config/profiles/{profile}", dependencies=[Depends(require_local_config_access)], response_model=ApiProfilesView)
 async def save_api_profile(profile: ProfileId, config: ApiConfigRequest, activate: bool = False):
     active = profile if activate else active_profile()
     profiles = read_profiles()
@@ -1050,7 +1429,8 @@ async def test_api_config_connectivity(config: Optional[ApiConfigRequest] = None
     return await test_api_settings(merge_api_config(config or ApiConfigRequest(), current_api_settings()))
 
 
-@app.post("/api/config/profiles/{profile}/test", dependencies=[Depends(require_local_config_access)])
+@app.post("/api/config/profiles/{profile}/test", dependencies=[Depends(require_local_config_access)],
+          response_model=ApiProfileTest, response_model_exclude_unset=True)
 async def test_api_profile(profile: ProfileId, config: Optional[ApiConfigRequest] = None):
     return await test_api_settings(merge_api_config(config or ApiConfigRequest(), read_profiles()[profile]))
 
@@ -1102,7 +1482,7 @@ async def health_check():
     """Health check endpoint"""
     return {"status": "healthy", "service": "FINEX API"}
 
-@app.get("/api/market-kline")
+@app.get("/api/market-kline", response_model=IndexMarketResponse | MarketError, response_model_exclude_unset=True)
 async def market_kline(days: int = 120):
     """返回上证指数（sh.000001）真实历史日 K 线数据。
 
@@ -1161,7 +1541,7 @@ async def market_kline(days: int = 120):
         return {"ok": False, "error": str(e)}
 
 
-@app.get("/api/stock-market")
+@app.get("/api/stock-market", response_model=StockMarketResponse | MarketError, response_model_exclude_unset=True)
 async def stock_market(code: str, days: int = 120, frequency: str = "d"):
     """Return real, end-of-day K-line data for one A-share stock."""
     if days < 20 or days > 500:
@@ -1191,8 +1571,55 @@ async def stock_market(code: str, days: int = 120, frequency: str = "d"):
 # ============================================================================
 
 frontend_dir = Path(__file__).parent.parent / "frontend"
+react_dist_dir = frontend_dir / "dist"
+
+
+def require_local_preview(request: Request) -> None:
+    require_local_page_access(request, "React 预览仅允许通过本机访问")
+
+
+@app.get("/react-preview/", include_in_schema=False)
+@app.get("/react-preview/login", include_in_schema=False)
+@app.get("/react-preview/app/history", include_in_schema=False)
+@app.get("/react-preview/app/analysis/{analysis_id}", include_in_schema=False)
+@app.get("/react-preview/app/analysis/{analysis_id}/report", include_in_schema=False)
+async def serve_react_preview(request: Request):
+    require_local_preview(request)
+    return react_entry()
+
+
+@app.get("/ops", dependencies=LOCAL_OPS, include_in_schema=False)
+async def serve_ops():
+    return react_entry("no-store")
+
+
+def react_entry(cache_control: str = "no-cache"):
+    entry = react_dist_dir / "index.html"
+    if not entry.is_file():
+        raise HTTPException(status_code=404, detail="React preview has not been built")
+    return FileResponse(entry, media_type="text/html", headers={"Cache-Control": cache_control})
+
+
+@app.get("/react-preview/assets/{asset_name}", include_in_schema=False)
+async def serve_react_preview_asset(request: Request, asset_name: str):
+    require_local_preview(request)
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9.]+", asset_name):
+        raise HTTPException(status_code=404, detail="React preview asset not found")
+    asset = react_dist_dir / "assets" / asset_name
+    if not asset.is_file():
+        raise HTTPException(status_code=404, detail="React preview asset not found")
+    return FileResponse(asset, headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+class LegacyStaticFiles(StaticFiles):
+    async def get_response(self, path, scope):
+        if path not in {"index.html", "workbench.css", "workbench.js"} and Path(path).parts[:1] != ("assets",):
+            raise HTTPException(status_code=404, detail="Not Found")
+        return await super().get_response(path, scope)
+
+
 if frontend_dir.exists():
-    app.mount("/static", StaticFiles(directory=str(frontend_dir)), name="static")
+    app.mount("/static", LegacyStaticFiles(directory=frontend_dir), name="static")
 
 # ============================================================================
 # Main Entry Point
@@ -1200,4 +1627,4 @@ if frontend_dir.exists():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8100)
+    uvicorn.run(app, host="127.0.0.1", port=8100)
