@@ -680,6 +680,21 @@ export interface components {
             /** Model */
             model?: string | null;
         };
+        /** ApiConnectivityCheck */
+        ApiConnectivityCheck: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "passed" | "failed" | "skipped";
+            /** Message */
+            message: string;
+        };
+        /** ApiConnectivityChecks */
+        ApiConnectivityChecks: {
+            chat: components["schemas"]["ApiConnectivityCheck"];
+            tools: components["schemas"]["ApiConnectivityCheck"];
+        };
         /** ApiError */
         ApiError: {
             /** Detail */
@@ -693,11 +708,14 @@ export interface components {
             message?: string | null;
             /** Error */
             error?: string | null;
+            checks: components["schemas"]["ApiConnectivityChecks"];
         };
         /** ApiProfileView */
         ApiProfileView: {
             /** Has Api Key */
             has_api_key: boolean;
+            /** Masked Api Key */
+            masked_api_key: string;
             /** Base Url */
             base_url: string;
             /** Model */

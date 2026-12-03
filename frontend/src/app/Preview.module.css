@@ -32,11 +32,12 @@
 .brand { color: #0a0a0a; font-size: 1.625rem; font-weight: 500; letter-spacing: .12em; white-space: nowrap; }
 .brand span, .heroContent h1 span:last-child { color: var(--gold); }
 .tagline { padding-left: 1.5rem; border-left: 1px solid rgba(0,0,0,.08); color: #737373; font-size: .9375rem; }
-.heroContent { display: grid; flex: 1; align-content: center; justify-items: center; padding: 3rem 0 4rem; text-align: center; }
+.heroContent, .heroEntry { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; }
+.heroContent { flex: 1; align-content: center; padding: 3rem 0 4rem; text-align: center; }
 .heroContent h1 { margin: 0 0 1.5rem; color: #0a0a0a; font: 500 clamp(3.5rem, 8vw, 6.5rem)/1.25 var(--wb-sans); letter-spacing: -.03em; }
 .heroContent h1 span { display: block; }
 .heroContent > p { margin: 0; color: #525252; font-size: 1.125rem; line-height: 1.6; }
-.heroEntry { display: grid; justify-items: center; width: 100%; }
+.heroEntry { width: 100%; }
 .heroHeader a { color: var(--wb-ink); font-size: .875rem; }
 .motionToggle {
   display: inline-flex;
