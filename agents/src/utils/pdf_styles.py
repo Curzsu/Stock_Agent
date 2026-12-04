@@ -104,6 +104,10 @@ def _rating_metadata(forecasts: list[str]) -> dict[str, str]:
     return {"finex-rating": rating, "finex-rating-excess": f"{forecast}%"}
 
 
+def _plain_metadata_text(value: str) -> str:
+    return re.sub(r"[\x00-\x1f\x7f]+", " ", str(value or "")).strip()
+
+
 def prepare_report(
     md_content: str,
     company_name: str = "",
@@ -113,14 +117,16 @@ def prepare_report(
     """Use native Pandoc Markdown for tables, equations, lists and links."""
     title, markdown, forecasts = _prepare_markdown(polish_report_markdown(md_content))
     info = extract_title_info(title)
-    company = company_name or info["company_name"] or "金融分析报告"
-    code = stock_code or info["stock_code"]
+    company = _plain_metadata_text(company_name or info["company_name"]) or "金融分析报告"
+    code = _plain_metadata_text(stock_code or info["stock_code"])
     for prefix in ("sh.", "sz."):
         code = code.removeprefix(prefix)
-    date = analysis_date or datetime.now().strftime("%Y-%m-%d")
+    date = _plain_metadata_text(analysis_date) or datetime.now().strftime("%Y-%m-%d")
     cjk_font = os.getenv("PDF_CJK_FONT") or (
         "Microsoft YaHei" if os.name == "nt" else "FandolHei-Regular.otf"
     )
+    if re.search(r"[\\{}$%#&^_~\x00-\x1f\x7f]", cjk_font):
+        raise ValueError("PDF_CJK_FONT 包含无效字符")
     latin_options = [
         "BoldFont=texgyreheros-bold.otf",
         "ItalicFont=texgyreheros-italic.otf",

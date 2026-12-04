@@ -47,8 +47,8 @@ class TestExecutiveSummary(unittest.TestCase):
 
     def test_identity_escapes_markdown_and_does_not_invent_missing_identifiers(self):
         from src.utils.executive_summary import add_summary_identity
-        result = add_summary_identity(REPORT, "A*[B]", "", "")
-        self.assertIn(r"A\*\[B\]", result)
+        result = add_summary_identity(REPORT, "A*[B]$C$", "", "")
+        self.assertIn(r"A\*\[B\]\$C\$", result)
         self.assertIn("代码未提供", result)
         self.assertIn("日期未提供", result)
 

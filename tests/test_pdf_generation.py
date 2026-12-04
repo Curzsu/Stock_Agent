@@ -115,6 +115,17 @@ class ReportPreparationTests(unittest.TestCase):
         self.assertTrue(report.markdown.startswith("    # literal code heading\n"))
         self.assertIn("    original second line", report.markdown)
 
+    def test_invalid_cjk_font_and_control_chars_in_metadata_are_blocked(self):
+        from src.utils.pdf_styles import prepare_report
+
+        with patch.dict(os.environ, {"PDF_CJK_FONT": r"Font}\input{secret}"}):
+            with self.assertRaises(ValueError):
+                prepare_report("# 测试\n\n正文")
+        report = prepare_report("# 测试\n\n正文", company_name="测试\n公司\x00", stock_code="600000\r", analysis_date="2026-12-04\t")
+        self.assertEqual(report.metadata["title"], "测试 公司")
+        self.assertIn("600000", report.metadata["subtitle"])
+        self.assertEqual(report.metadata["date"], "2026-12-04")
+
 
 class PdfConversionTests(unittest.TestCase):
     def setUp(self):
@@ -150,7 +161,14 @@ class PdfConversionTests(unittest.TestCase):
             cover = Path(cover_options[0].split("=", 1)[1])
             self.assertTrue(cover.is_absolute())
             self.assertTrue(cover.is_file())
+            self.assertIn("--sandbox", command)
             self.assertIn("--pdf-engine=tectonic", command)
+            self.assertIn("--pdf-engine-opt=--untrusted", command)
+            from_flag = next(arg for arg in command if arg.startswith("--from="))
+            self.assertIn("-raw_attribute", from_flag)
+            self.assertIn("-latex_macros", from_flag)
+            resource_dir = Path(command[command.index("--resource-path") + 1])
+            self.assertNotEqual(resource_dir.resolve(), self.source.parent.resolve())
             self.assertGreater(timeout, 0)
             Path(command[command.index("--output") + 1]).write_bytes(b"%PDF-1.7\ncomplete report\n%%EOF\n")
 
@@ -257,6 +275,97 @@ class PdfConversionTests(unittest.TestCase):
         for name, result in zip(("first", "second"), results):
             self.assertIsNotNone(result)
             self.assertIn(f"独立正文 {name}", Path(result).read_bytes().decode("utf-8"))
+
+    def test_xelatex_receives_no_shell_escape_and_sandbox(self):
+        def render(command, *, cwd, timeout):
+            self.assertIn("--sandbox", command)
+            self.assertIn("--pdf-engine-opt=-no-shell-escape", command)
+            self.assertNotIn("--pdf-engine-opt=--untrusted", command)
+            Path(command[command.index("--output") + 1]).write_bytes(b"%PDF-1.7\nok\n%%EOF\n")
+
+        with patch.object(self.converter, "_resolve_toolchain", return_value=("pandoc", "xelatex")), \
+             patch.object(self.converter, "_run_pandoc", side_effect=render):
+            result = self.converter.convert_md_to_pdf(str(self.source))
+        self.assertEqual(result, str(self.output))
+
+
+class PdfSecurityIntegrationTests(unittest.TestCase):
+    def test_real_pdf_render_blocks_ssrf_and_external_file_inclusion(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from src.utils import pdf_converter
+
+        try:
+            pdf_converter._resolve_toolchain()
+        except RuntimeError as exc:
+            self.skipTest(str(exc))
+
+        hits = []
+
+        class ProbeHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                hits.append(self.path)
+                self.send_response(404)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), ProbeHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def stop_server():
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+        self.addCleanup(stop_server)
+        port = server.server_address[1]
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            secret_file = root / "secret.txt"
+            secret_file.write_text("TOPSECRETTOKEN", encoding="utf-8")
+            md_dir = root / "md"
+            md_dir.mkdir()
+            source = md_dir / "report.md"
+            source.write_text(
+                "\n".join([
+                    "# 测试公司(600000) 综合分析报告",
+                    "",
+                    "## 摘要",
+                    "",
+                    "> 核心判断正常。",
+                    "",
+                    "- 经营与财务：营收稳健。",
+                    "- 估值与预期：估值中性。",
+                    "- 走势与时机：趋势平稳。",
+                    "- 催化与分歧：暂无催化。",
+                    "- 风险与反证：行业波动。",
+                    "",
+                    "**数据边界：** 示例数据。",
+                    "",
+                    "## 正文",
+                    "",
+                    f"![ssrf](http://127.0.0.1:{port}/ssrf_probe.png)",
+                    "",
+                    f"![lfi]({secret_file.as_posix()})",
+                    "",
+                    r"公式1：$P = EPS \times PE$。",
+                    "",
+                    rf"注入：$\text{{\input{{{secret_file.as_posix()}}}}}$。",
+                ]),
+                encoding="utf-8",
+            )
+            pdf_path = pdf_converter.convert_md_to_pdf(
+                str(source),
+                company_name=rf"测试$\text{{\input{{{secret_file.as_posix()}}}}}$公司",
+                stock_code="600000",
+                analysis_date="2026-12-04",
+            )
+            self.assertIsNotNone(pdf_path)
+            self.assertTrue(Path(pdf_path).is_file())
+            self.assertEqual(hits, [])
 
 
 class BackgroundPdfTests(unittest.IsolatedAsyncioTestCase):

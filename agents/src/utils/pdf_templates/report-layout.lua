@@ -171,7 +171,156 @@ local function panel(block, environment)
   return result
 end
 
+local safe_math_commands = {}
+for _, cmd in ipairs({
+  'times', 'div', 'cdot', 'pm', 'mp', 'ast', 'star', 'circ', 'bullet',
+  'oplus', 'otimes', 'leq', 'le', 'geq', 'ge', 'neq', 'ne', 'approx',
+  'equiv', 'sim', 'simeq', 'cong', 'propto', 'll', 'gg',
+  'subset', 'supset', 'subseteq', 'supseteq', 'in', 'notin', 'ni',
+  'emptyset', 'varnothing', 'forall', 'exists', 'nexists', 'neg', 'lnot',
+  'land', 'lor', 'implies', 'iff', 'to', 'rightarrow', 'leftarrow',
+  'leftrightarrow', 'Rightarrow', 'Leftarrow', 'Leftrightarrow',
+  'uparrow', 'downarrow', 'infty', 'partial', 'nabla',
+  'sum', 'prod', 'coprod', 'int', 'iint', 'iiint', 'oint',
+  'lim', 'limsup', 'liminf', 'sup', 'inf', 'max', 'min',
+  'arg', 'det', 'dim', 'exp', 'log', 'ln', 'lg',
+  'sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'arcsin', 'arccos', 'arctan',
+  'sinh', 'cosh', 'tanh', 'Pr', 'gcd', 'deg', 'mod', 'bmod', 'pmod',
+  'frac', 'dfrac', 'tfrac', 'cfrac', 'sqrt', 'binom', 'tbinom', 'dbinom',
+  'left', 'right', 'big', 'Big', 'bigg', 'Bigg', 'bigl', 'bigr', 'Bigl', 'Bigr',
+  'overline', 'underline', 'overbrace', 'underbrace', 'hat', 'widehat',
+  'tilde', 'widetilde', 'bar', 'vec', 'dot', 'ddot', 'check', 'acute', 'grave', 'breve',
+  'quad', 'qquad', 'enspace', 'thinspace', 'negthinspace',
+  'dots', 'ldots', 'cdots', 'vdots', 'ddots',
+  'text', 'textbf', 'textit', 'textrm', 'textsf', 'texttt',
+  'mathrm', 'mathbf', 'mathit', 'mathsf', 'mathtt', 'mathcal', 'mathbb',
+  'boldsymbol', 'bm', 'operatorname',
+  'alpha', 'beta', 'gamma', 'delta', 'epsilon', 'varepsilon', 'zeta', 'eta',
+  'theta', 'vartheta', 'iota', 'kappa', 'lambda', 'mu', 'nu', 'xi',
+  'pi', 'varpi', 'rho', 'varrho', 'sigma', 'varsigma', 'tau', 'upsilon',
+  'phi', 'varphi', 'chi', 'psi', 'omega',
+  'Gamma', 'Delta', 'Theta', 'Lambda', 'Xi', 'Pi', 'Sigma', 'Upsilon', 'Phi', 'Psi', 'Omega',
+  'begin', 'end',
+}) do
+  safe_math_commands[cmd] = true
+end
+
+local safe_math_escapes = {
+  ['\\'] = true, ['%'] = true, ['$'] = true, ['&'] = true, ['_'] = true,
+  ['{'] = true, ['}'] = true, ['#'] = true, [','] = true, [';'] = true,
+  ['!'] = true, [':'] = true, [' '] = true, ['|'] = true,
+}
+
+local safe_math_envs = {
+  aligned = true, align = true, ['align*'] = true, cases = true,
+  matrix = true, pmatrix = true, bmatrix = true, Bmatrix = true,
+  vmatrix = true, Vmatrix = true, gather = true, gathered = true, split = true,
+}
+
+local function is_safe_math(text)
+  if type(text) ~= 'string' then return false end
+  if text:find('%^%^', 1, true) then return false end
+  for b = 1, #text do
+    local code = text:byte(b)
+    if (code < 32 and code ~= 9 and code ~= 10 and code ~= 13) or code == 127 then
+      return false
+    end
+  end
+  local i, n, depth = 1, #text, 0
+  while i <= n do
+    local ch = text:sub(i, i)
+    if ch == '\\' then
+      if i == n then return false end
+      local next_ch = text:sub(i + 1, i + 1)
+      if next_ch:match('[A-Za-z]') then
+        local cmd = text:sub(i + 1):match('^[A-Za-z]+')
+        if not safe_math_commands[cmd] then return false end
+        i = i + 1 + #cmd
+        if cmd == 'begin' or cmd == 'end' then
+          local env = text:sub(i):match('^[ \t]*{([A-Za-z]+%*?)}')
+          if not env or not safe_math_envs[env] then return false end
+        end
+      else
+        if not safe_math_escapes[next_ch] then return false end
+        i = i + 2
+      end
+    else
+      if ch == '$' or ch == '%' or ch == '#' then return false end
+      if ch == '{' then
+        depth = depth + 1
+      elseif ch == '}' then
+        depth = depth - 1
+        if depth < 0 then return false end
+      end
+      i = i + 1
+    end
+  end
+  return depth == 0
+end
+
+local function math_to_literal(el)
+  local delim = el.mathtype == 'DisplayMath' and '$$' or '$'
+  return pandoc.Str(delim .. el.text .. delim)
+end
+
+local function is_safe_link_target(target)
+  if type(target) ~= 'string' then return false end
+  local lower = target:lower()
+  return lower:match('^https?://') ~= nil or lower:match('^mailto:') ~= nil or lower:match('^#') ~= nil
+end
+
+local body_sanitizer = {
+  Image = function(el) return el.caption end,
+  RawInline = function(el) return pandoc.Str(el.text) end,
+  RawBlock = function(el) return pandoc.CodeBlock(el.text) end,
+  Link = function(el)
+    if is_safe_link_target(el.target) then return nil end
+    return el.content
+  end,
+  Math = function(el)
+    if is_safe_math(el.text) then return nil end
+    return math_to_literal(el)
+  end,
+}
+
+local meta_sanitizer = {
+  Image = function(el) return el.caption end,
+  RawInline = function(el) return pandoc.Str(el.text) end,
+  RawBlock = function(el) return pandoc.CodeBlock(el.text) end,
+  Link = function(el)
+    if is_safe_link_target(el.target) then return nil end
+    return el.content
+  end,
+  Math = math_to_literal,
+}
+
+local function sanitize_meta(value)
+  local kind = pandoc.utils.type(value)
+  if kind == 'Inlines' then
+    return pandoc.MetaInlines(value:walk(meta_sanitizer))
+  elseif kind == 'Blocks' then
+    return pandoc.MetaBlocks(pandoc.Div(value):walk(meta_sanitizer).content)
+  elseif kind == 'List' then
+    local out = pandoc.List()
+    for _, item in ipairs(value) do
+      out:insert(sanitize_meta(item))
+    end
+    return out
+  elseif kind == 'table' then
+    local out = {}
+    for k, v in pairs(value) do
+      out[k] = sanitize_meta(v)
+    end
+    return out
+  end
+  return value
+end
+
 function Pandoc(doc)
+  for k, v in pairs(doc.meta) do
+    doc.meta[k] = sanitize_meta(v)
+  end
+  doc.blocks = pandoc.Div(doc.blocks):walk(body_sanitizer).content
   local blocks, section, summary_done = pandoc.List(), '', false
   local executive_open = false
   local level

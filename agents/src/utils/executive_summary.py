@@ -86,7 +86,7 @@ def validate_executive_summary(report: str) -> None:
 
 
 def _literal(value: str) -> str:
-    return re.sub(r"([\\`*_{}\[\]<>|])", r"\\\1", " ".join(value.split()))
+    return re.sub(r"([\\`*_{}\[\]<>|$])", r"\\\1", " ".join(value.split()))
 
 
 def add_summary_identity(
