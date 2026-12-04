@@ -220,7 +220,8 @@ def convert_md_to_pdf(
             markdown.write_text(report.markdown, encoding="utf-8")
             metadata.write_text(json.dumps(report.metadata, ensure_ascii=False), encoding="utf-8")
             command = [
-                pandoc, "--from=markdown+lists_without_preceding_blankline-raw_tex-raw_html-yaml_metadata_block",
+                pandoc, "--sandbox",
+                "--from=markdown+lists_without_preceding_blankline-raw_tex-raw_html-yaml_metadata_block-raw_attribute-latex_macros",
                 "--standalone", "--template", str(template),
                 "--include-in-header", str(theme), "--metadata-file", str(metadata),
                 "--lua-filter", str(layout_filter),
@@ -229,10 +230,13 @@ def convert_md_to_pdf(
                 "--variable", f"titlepage-background={cover_art.resolve().as_posix()}",
                 f"--pdf-engine={engine}", "--table-of-contents", "--toc-depth=2",
                 "--number-sections",
-                "--resource-path", str(source.parent), "--output", str(output),
+                "--resource-path", str(build_dir), "--output", str(output),
             ]
-            if Path(engine).stem.lower() == "xelatex":
+            engine_name = Path(engine).stem.lower()
+            if engine_name == "xelatex":
                 command.append("--pdf-engine-opt=-no-shell-escape")
+            elif engine_name == "tectonic":
+                command.append("--pdf-engine-opt=--untrusted")
             command.append(str(markdown))
             _run_pandoc(command, cwd=str(build_dir), timeout=timeout)
             if not output.is_file():

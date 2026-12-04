@@ -45,7 +45,13 @@ export function usePageScroll(pathname: string, opening: boolean, reducedMotion:
   }, [pathname]);
 
   return function scrollToTop() {
-    if (scroller.current) scroller.current.scrollTo(0, { duration: 1.2, immediate: reducedMotion });
-    else window.scrollTo({ top: 0, behavior: 'instant' });
+    const lenis = scroller.current;
+    if (!lenis) {
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      return;
+    }
+    // Sync Lenis when a native/programmatic jump happened before onNativeScroll fires.
+    if (!lenis.isSmooth && lenis.actualScroll !== lenis.targetScroll) lenis.resize();
+    lenis.scrollTo(0, { duration: 1.2, immediate: reducedMotion });
   };
 }

@@ -136,6 +136,53 @@ class ReportLayoutTests(unittest.TestCase):
         self.assertIn("29.74", latex)
         self.assertIn("来水变化", latex)
 
+    def test_safe_financial_math_is_preserved_while_unsafe_tex_images_and_links_are_neutralized(self):
+        import tempfile
+        source = "\n\n".join([
+            "# 正文",
+            r"合理公式：$P = EPS \times PE$，$\text{ROE} = \frac{A}{B} \times 100\%$。",
+            "$$\n\\begin{aligned}\na &= b \\\\\nc &= d\n\\end{aligned}\n$$",
+            r"恶意公式：$\text{\input{secret}}$，$\csname input\endcsname{secret}$，$\^^69nput{secret}$，$\def\x{\x}\x$。",
+            r"其他绕过：$\begin{verbatim}x\end{verbatim}$，$\text{a$}$，$\text{a}$，$\text{a#1}$，$\text{a % c}$。",
+            "$$\n\\openin1=secret \\readline1 to \\line\n$$",
+            "![行情图](http://127.0.0.1:8100/ssrf.png)",
+            "![泄露](/abs/path/other.pdf)",
+            "[正常来源](https://example.com/report)",
+            "[危险脚本](javascript:alert(1))",
+            "[本地文件](file:///etc/passwd)",
+        ])
+        doc = self.render(source)
+        math_texts = [node["c"][1] for node in nodes(doc, "Math")]
+        self.assertTrue(any(r"EPS \times PE" in item for item in math_texts))
+        self.assertTrue(any(r"\frac{A}{B}" in item for item in math_texts))
+        self.assertTrue(any(r"\begin{aligned}" in item for item in math_texts))
+        for dangerous in (r"\input", r"\openin", r"\csname", "^^", r"\def", "verbatim", "#1", "% c"):
+            self.assertFalse(any(dangerous in item for item in math_texts), f"Unsafe math retained: {dangerous}")
+        self.assertEqual(nodes(doc, "Image"), [])
+        self.assertEqual([node["c"][2][0] for node in nodes(doc, "Link")], ["https://example.com/report"])
+
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json", delete=False) as meta_file:
+            meta_file.write(json.dumps({
+                "title": r"A$\text{\input{meta_secret}}$B ![alt](http://127.0.0.1:8100/meta.png)",
+            }))
+            meta_path = meta_file.name
+        try:
+            command = [
+                PANDOC,
+                "--from=markdown+lists_without_preceding_blankline-raw_tex-raw_html-yaml_metadata_block-raw_attribute-latex_macros",
+                "--standalone", "--metadata-file", meta_path, "--lua-filter", str(FILTER), "--to=latex",
+            ]
+            latex = subprocess.run(command, input=source, capture_output=True, text=True, encoding="utf-8", timeout=20, check=True).stdout
+        finally:
+            Path(meta_path).unlink(missing_ok=True)
+        self.assertNotIn(r"\includegraphics", latex)
+        self.assertNotIn(r"\input{", latex)
+        self.assertNotIn(r"\openin", latex)
+        self.assertNotIn(r"\csname", latex)
+        self.assertNotIn("javascript:", latex)
+        self.assertNotIn("file:///", latex)
+        self.assertIn(r"\textbackslash input\{meta\_secret\}", latex)
+
 
 if __name__ == "__main__":
     unittest.main()
