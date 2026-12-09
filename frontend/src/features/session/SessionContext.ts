@@ -4,21 +4,27 @@ import type { components } from '../../shared/api/schema';
 
 export type Session = components['schemas']['SessionResponse'];
 export type Credentials = components['schemas']['LoginRequest'];
+export type UsernameChange = components['schemas']['ChangeUsernameRequest'];
+export type PasswordChange = components['schemas']['ChangePasswordRequest'];
 export const SESSION_CHANNEL = 'finex-session';
 
 export interface SessionScope {
-  session: Session;
+  session: Pick<Session, 'user_id' | 'csrf_token'>;
   signal: AbortSignal;
   invalidate: () => void;
 }
 
 export const SessionContext = createContext<{
   scope: SessionScope | null;
+  session: Session | null;
   checking: boolean;
   error: string;
+  passwordChanged: boolean;
   refresh: () => void;
   login: (credentials: Credentials) => Promise<void>;
   logout: () => Promise<void>;
+  changeUsername: (credentials: UsernameChange) => Promise<void>;
+  changePassword: (credentials: PasswordChange) => Promise<void>;
 } | null>(null);
 
 export function useSession() {

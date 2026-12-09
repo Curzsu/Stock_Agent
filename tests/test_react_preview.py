@@ -49,6 +49,13 @@ class ReactPreviewTest(unittest.TestCase):
         self.assertEqual(response.text, html)
         self.assertEqual(response.headers["cache-control"], "no-store")
 
+    def test_default_home_opens_the_react_workbench(self):
+        html = self.build_preview()
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.url.path, "/react-preview/")
+        self.assertEqual(response.text, html)
+
     def test_hashed_asset_is_cached_and_unknown_urls_keep_404(self):
         self.build_preview()
         response = self.client.get("/react-preview/assets/index-Ab12Cd34.js")
@@ -59,10 +66,10 @@ class ReactPreviewTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).status_code, 404)
 
-    def test_preview_without_build_does_not_affect_legacy_home(self):
+    def test_workbench_without_build_keeps_health_available(self):
         self.assertEqual(self.client.get("/react-preview/").status_code, 404)
         self.assertEqual(self.client.get("/react-preview/assets/absent.js").status_code, 404)
-        self.assertEqual(self.client.get("/").status_code, 200)
+        self.assertEqual(self.client.get("/").status_code, 404)
         self.assertEqual(self.client.get("/api/health").json()["status"], "healthy")
 
     def test_legacy_static_urls_work_and_source_files_are_private(self):
@@ -76,6 +83,7 @@ class ReactPreviewTest(unittest.TestCase):
         self.build_preview()
         with TestClient(server.app, base_url="http://localhost", client=("203.0.113.4", 50000)) as remote:
             for path in (
+                "/",
                 "/react-preview/",
                 "/react-preview/app/history",
                 "/react-preview/app/analysis/abc123/report",

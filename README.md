@@ -109,7 +109,9 @@ python -m uvicorn backend.server:app --host 127.0.0.1 --port 8100
 
 若 `5432` 已被占用，设置 `POSTGRES_PORT` 并同步修改 `DATABASE_URL` 的端口。`create-user` 会提示设置试用账号的密码，每个账号创建一次即可。已完成数据库准备的终端也可以运行 [Windows 启动脚本](scripts/start_server.bat) 或 [Linux/macOS 启动脚本](scripts/start_server.sh)。
 
-首次使用 React 工作台或更新前端代码后，在仓库根目录运行 `npm ci --prefix frontend` 和 `npm run build --prefix frontend`。打开 [React 工作台](http://127.0.0.1:8100/react-preview/) 并用试用账号登录。直接打开个人历史、任务或报告链接时，登录后会回到原页面。[旧版工作台](http://127.0.0.1:8100/) 可用于视觉对照。
+首次使用 React 工作台或更新前端代码后，在仓库根目录运行 `npm ci --prefix frontend` 和 `npm run build --prefix frontend`。打开 [FINEX 工作台](http://127.0.0.1:8100/) 并用试用账号登录。直接打开个人历史、任务或报告链接时，登录后会回到原页面。
+
+从右上角的头像可修改用户名或密码、查看历史报告、确认本次登录的到期时间，以及退出当前登录。修改用户名或密码需要验证当前密码。修改密码后，所有已登录设备都需要重新登录。
 
 运维页以本机回环连接为访问凭据。可以创建或停用试用账号、查看各账号的任务，并删除已结束的任务及报告。停用账号会撤销该账号的全部会话。[本机运维页](http://127.0.0.1:8100/ops)
 

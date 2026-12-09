@@ -35,20 +35,7 @@ export function PrivateContent({ children, anonymous = 'redirect' }: {
   return <Navigate replace to={loginPath(pathname + search + hash)} />;
 }
 
-export function AccountActions() {
-  const { scope, checking, error, logout } = useSession();
-  const { pathname, search, hash } = useLocation();
-  if (checking) return null;
-  return scope ? (
-    <div className={styles.account}>
-      <span>{scope.session.username}</span>
-      <button type="button" onClick={() => { void logout(); }}>退出登录</button>
-      {error && <span role="alert">{error}</span>}
-    </div>
-  ) : <Link to={loginPath(pathname + search + hash)}>登录</Link>;
-}
-
-function LoginForm({ heading, footer }: { heading: ReactNode; footer: ReactNode }) {
+function LoginForm({ heading, footer, notice }: { heading: ReactNode; footer: ReactNode; notice?: string }) {
   const { checking, error, login } = useSession();
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState('');
@@ -70,6 +57,7 @@ function LoginForm({ heading, footer }: { heading: ReactNode; footer: ReactNode 
   return (
     <form className={styles.card} onSubmit={(event) => { void submit(event); }}>
       {heading}
+      {notice && <p role="status">{notice}</p>}
       <label>用户名<input name="username" autoComplete="username" required maxLength={64} /></label>
       <label>密码<input name="password" type="password" autoComplete="current-password" required maxLength={256} /></label>
       <button className={styles.primary} type="submit" disabled={pending || checking}>{pending ? '正在登录…' : '登录'}</button>
@@ -81,13 +69,17 @@ function LoginForm({ heading, footer }: { heading: ReactNode; footer: ReactNode 
 }
 
 export function LoginPage() {
-  const { scope, checking } = useSession();
+  const { scope, checking, passwordChanged } = useSession();
   const [params] = useSearchParams();
   if (scope && !checking) return <Navigate replace to={returnPath(params.get('returnTo'))} />;
 
   return (
     <section className={styles.login}>
-      <LoginForm heading={<h1>登录 FINEX</h1>} footer={<Link to="/">返回首页</Link>} />
+      <LoginForm
+        heading={<h1>登录 FINEX</h1>}
+        notice={passwordChanged ? '密码已更新，请使用新密码登录。' : undefined}
+        footer={<Link to="/">返回首页</Link>}
+      />
     </section>
   );
 }

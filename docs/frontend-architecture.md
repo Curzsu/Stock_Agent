@@ -59,7 +59,7 @@ frontend/src/
     styles/            颜色、字体、间距和基础样式
 ```
 
-React 首页使用 `/react-preview/`，登录和个人历史分别使用 `/react-preview/login` 与 `/react-preview/app/history`。工作台和报告分别使用 `/react-preview/app/analysis/:id` 与 `/react-preview/app/analysis/:id/report`。旧首页 `/` 用于对照。打开私人报告时如果需要登录，登录后回到原来的站内地址。页面可以组合不同模块公开的组件，每个模块自己的请求、展示规则、组件和测试放在一起。
+默认入口 `/` 跳转到 React 首页 `/react-preview/`，登录和个人历史分别使用 `/react-preview/login` 与 `/react-preview/app/history`。工作台和报告分别使用 `/react-preview/app/analysis/:id` 与 `/react-preview/app/analysis/:id/report`。打开私人报告时如果需要登录，登录后回到原来的站内地址。页面可以组合不同模块公开的组件，每个模块自己的请求、展示规则、组件和测试放在一起。
 
 **交给 AI 改功能时，先指出业务目录和验收行为。** 例如，“给个股 K 线增加一个周期”从 `features/market` 入手。“给研究增加一个维度”则先调整后端工作流和接口，再扩展 `analysis` 对外提供的维度清单，供进度卡和报告目录共用。将来新增自选股，可加 `features/watchlist` 和一条路由，复用行情模块公开的组件。
 
