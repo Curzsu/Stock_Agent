@@ -1,0 +1,66 @@
+.section {
+  padding: clamp(3rem, 7vw, 6rem) 5vw;
+  background: var(--warm-bg);
+}
+
+.section h2 {
+  margin: 0 0 clamp(1.75rem, 5vw, 3rem);
+  font-size: clamp(2rem, 4vw, 3rem);
+  text-align: center;
+}
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 1.5rem;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0;
+  list-style-position: inside;
+}
+
+.steps li, .questions details {
+  border: 1px solid rgba(43, 36, 27, .1);
+  background: rgba(255, 255, 255, .74);
+  box-shadow: 0 12px 36px rgba(43, 36, 27, .06);
+}
+
+.steps li {
+  padding: 1.5rem;
+  border-radius: 1.25rem;
+}
+
+.steps li::marker {
+  color: var(--wb-gold);
+  font-size: 1.65rem;
+}
+
+.steps h3 { margin: .7rem 0 .5rem; font-size: 1.25rem; }
+
+.section p {
+  margin: 0;
+  color: var(--wb-muted);
+  line-height: 1.7;
+}
+
+.faq { background: #faf8f3; }
+
+.questions {
+  display: grid;
+  gap: 1rem;
+  max-width: 820px;
+  margin-inline: auto;
+}
+
+.questions details { border-radius: .9rem; }
+
+.questions summary {
+  padding: 1.125rem 1.5rem;
+  border-radius: inherit;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.questions summary::marker { color: var(--wb-gold); }
+.questions summary:focus-visible { outline: 2px solid var(--wb-gold); outline-offset: 3px; }
+.questions p { padding: 0 1.5rem 1.125rem; }

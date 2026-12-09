@@ -10,6 +10,7 @@ import { AccountActions, LoginPage, PrivateContent } from '../features/session/S
 import { useScrollReveal } from '../shared/ui/useScrollReveal';
 import accountStyles from '../features/session/Session.module.css';
 import { CompanyLogoStrip } from './CompanyLogoStrip';
+import { HomeGuide } from './HomeGuide';
 import { useReducedMotion } from './useReducedMotion';
 import { INTRO_LOCK_MS, usePageScroll } from './usePageScroll';
 import styles from './Preview.module.css';
@@ -122,6 +123,7 @@ export function AppRoutes() {
             </section>
             <CompanyLogoStrip />
             <MarketPanel variant="index" reveal />
+            <HomeGuide />
             <PrivateContent anonymous="hide"><HistoryPanel reveal /></PrivateContent>
             <HomeAnalysisCallout onStart={goToAnalysis} />
           </>

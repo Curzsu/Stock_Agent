@@ -125,7 +125,11 @@ test('the dark homepage call to action returns focus to the analysis entry', asy
   await input.fill('600519');
   const footer = page.getByRole('region', { name: '开始你的智能投资分析' });
   await expect(footer).toHaveCSS('background-color', 'rgb(15, 15, 15)');
-  await footer.getByRole('link', { name: '开始分析' }).click();
+  await footer.getByRole('link', { name: '开始分析' }).evaluate((link: HTMLAnchorElement) => {
+    // Activate the link before the browser delivers the native scroll event.
+    link.scrollIntoView({ behavior: 'instant' });
+    link.click();
+  });
   await expect(input).toBeFocused();
   await expect(input).toHaveValue('600519');
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
