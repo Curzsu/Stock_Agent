@@ -34,7 +34,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import HTMLResponse, FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
 import baostock as bs
@@ -994,14 +994,6 @@ async def run_analysis_workflow(analysis_id: str, query: str):
 # API Endpoints
 # ============================================================================
 
-@app.get("/", response_class=HTMLResponse)
-async def serve_frontend():
-    """Serve the main frontend HTML page"""
-    frontend_path = Path(__file__).parent.parent / "frontend" / "index.html"
-    if frontend_path.exists():
-        return HTMLResponse(content=frontend_path.read_text(encoding="utf-8"))
-    raise HTTPException(status_code=404, detail="Frontend not found")
-
 @app.post("/api/analyze", response_model=AnalysisCreated, responses={**STORAGE_ERRORS, **ADMISSION_ERRORS})
 async def start_analysis(
     request: AnalyzeRequest, principal: ActiveSession = Depends(require_session_write), store: TaskStorage = None,
@@ -1580,6 +1572,12 @@ react_dist_dir = frontend_dir / "dist"
 
 def require_local_preview(request: Request) -> None:
     require_local_page_access(request, "React 预览仅允许通过本机访问")
+
+
+@app.get("/", include_in_schema=False)
+async def serve_frontend(request: Request):
+    require_local_preview(request)
+    return RedirectResponse("/react-preview/")
 
 
 @app.get("/react-preview/", include_in_schema=False)
