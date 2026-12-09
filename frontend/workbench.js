@@ -95,9 +95,8 @@
     return { partial, result: false };
   }
 
-  function canRetryAgent(payload = {}, agentStatus = 'waiting', agentKey = '') {
-    const terminal = payload.status === 'completed' || payload.status === 'degraded'
-      || (payload.status === 'error' && agentKey === 'summary');
+  function canRetryAgent(payload = {}, agentStatus = 'waiting') {
+    const terminal = payload.status === 'completed' || payload.status === 'degraded' || payload.status === 'error';
     return terminal && !hasRunningAgents(payload) && agentStatus === 'failed';
   }
 
@@ -438,7 +437,7 @@
         const summary = agentSummaryForStatus(key, { ...detail, status });
         setText(card.querySelector('.agent-summary'), summary);
         const retry = card.querySelector('.agent-retry');
-        if (retry) retry.hidden = !canRetryAgent(payload, status, key);
+        if (retry) retry.hidden = !canRetryAgent(payload, status);
       });
       setText(completedCount, `${completed} / 5 已完成`);
     }

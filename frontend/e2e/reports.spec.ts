@@ -112,6 +112,45 @@ test('retries a failed dimension and clears the previous report and PDF state', 
   expect(retries).toBe(1);
 });
 
+test('retries a failed analyst when synthesis also failed', async ({ page }) => {
+  let retryStarted = false;
+  let retryFinished = false;
+  await stubApi(page, async (route, path) => {
+    if (path.startsWith('/api/status/')) {
+      await route.fulfill({ json: {
+        status: retryFinished ? 'completed' : retryStarted ? 'running' : 'error',
+        company_name: initial.company_name,
+        progress: {
+          fundamental: retryFinished ? 'completed' : retryStarted ? 'running' : 'failed',
+          technical: 'completed', value: 'completed', news: 'completed',
+          summary: retryFinished ? 'completed' : 'failed',
+        },
+        agent_details: { technical: { status: 'completed', summary: '已有技术面结果' } },
+      } });
+    } else if (path.endsWith('/retry/fundamental')) {
+      expect(route.request().method()).toBe('POST');
+      retryStarted = true;
+      await route.fulfill({ status: 202, json: { status: 'retrying' } });
+    } else if (path.endsWith('/partial')) {
+      await route.fulfill({ json: { results: { technical_analysis: '已有技术面结果' } } });
+    } else if (path.startsWith('/api/result/')) {
+      await route.fulfill({ json: { ...initial, final_report: '补齐基本面后的综合结论', missing_dimensions: [] } });
+    } else {
+      await route.fulfill({ status: 404, json: {} });
+    }
+  });
+
+  await page.goto(`${preview}/app/analysis/fundamental-retry`);
+  await expect(page.getByRole('button', { name: '重试综合研判' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '重试技术面分析' })).toHaveCount(0);
+  await page.getByRole('button', { name: '重试基本面分析' }).click({ timeout: 5000 });
+  await expect(page.getByRole('button', { name: '重试综合研判' })).toHaveCount(0);
+  await expect(page.getByText('正在核对财务质量、盈利能力与经营韧性。')).toBeVisible();
+  await expect(page.getByText('已有技术面结果', { exact: true }).first()).toBeVisible();
+  retryFinished = true;
+  await expect(page.getByText('补齐基本面后的综合结论')).toBeVisible({ timeout: 8000 });
+});
+
 test('keeps partial results on synthesis failure and checks current state after a conflict', async ({ page }) => {
   let retry = false;
   let reportRequests = 0;
