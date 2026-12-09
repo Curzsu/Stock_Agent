@@ -2,7 +2,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import type { components } from '../../shared/api/schema';
-import { privateJson, taskKey, usePrivateSession } from '../session/SessionContext';
+import { privateJson, taskKey, useSession } from '../session/SessionContext';
+import { LoginDialog } from '../session/SessionPages';
 import styles from './AnalysisForm.module.css';
 
 const examples = ['茅台', '600519', '比亚迪', '宁德时代'];
@@ -15,20 +16,36 @@ function validate(query: string) {
 }
 
 export function AnalysisForm() {
-  const scope = usePrivateSession();
+  const { scope, checking } = useSession();
   const client = useQueryClient();
   const [query, setQuery] = useState('');
+  const [draftScope, setDraftScope] = useState(scope);
   const [error, setError] = useState('');
+  const [loginOpen, setLoginOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const request = useRef<AbortController | null>(null);
   const pendingKey = useRef<string | undefined>(undefined);
   const navigate = useNavigate();
   const [pending, setPending] = useState(false);
-  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => () => {
+    request.current?.abort();
+    request.current = null;
+    pendingKey.current = undefined;
+  }, [scope]);
+
+  // Carry a guest's draft into login and clear drafts from an ended session.
+  if (draftScope !== scope) {
+    setDraftScope(scope);
+    if (draftScope) {
+      setQuery('');
+      setError('');
+      setPending(false);
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (request.current) return;
+    if (request.current || checking) return;
     const value = query.trim();
     const issue = validate(value);
     if (issue) {
@@ -37,6 +54,11 @@ export function AnalysisForm() {
       return;
     }
     setError('');
+    if (!scope) {
+      setLoginOpen(true);
+      return;
+    }
+
     const key = pendingKey.current ??= crypto.randomUUID();
     const controller = new AbortController();
     request.current = controller;
@@ -61,46 +83,54 @@ export function AnalysisForm() {
     } catch (failure) {
       if (!controller.signal.aborted && !scope.signal.aborted) setError(failure instanceof Error ? failure.message : '启动分析失败');
     } finally {
-      request.current = null;
-      if (!controller.signal.aborted && !scope.signal.aborted) setPending(false);
+      if (request.current === controller) {
+        request.current = null;
+        if (!controller.signal.aborted && !scope.signal.aborted) setPending(false);
+      }
     }
   }
 
   return (
-    <form className={styles.form} aria-label="发起股票研究" onSubmit={submit}>
-      <div className={styles.wrapper}>
-        <input
-          ref={input}
-          className={styles.input}
-          aria-label="股票代码或公司名称"
-          aria-invalid={Boolean(error)}
-          aria-describedby={error ? 'analysis-input-error' : undefined}
-          autoComplete="off"
-          placeholder="输入股票代码或公司名称..."
-          value={query}
-          onChange={(event) => { pendingKey.current = undefined; setQuery(event.target.value); setError(''); }}
-          disabled={pending}
-        />
-        <button className={styles.submit} type="submit" aria-label="开始分析" disabled={pending}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" width="22" height="22" aria-hidden="true">
-            <path d="M5 12h14" />
-            <path d="m12 5 7 7-7 7" />
-          </svg>
-        </button>
-      </div>
-      <div className={styles.hints}>
-        <span>示例：</span>
-        {examples.map((value) => (
-          <button key={value} type="button" disabled={pending} onClick={() => {
-            if (query !== value) pendingKey.current = undefined;
-            setQuery(value);
-            setError('');
-            input.current?.focus();
-          }}>{value}</button>
-        ))}
-      </div>
-      {error && <p id="analysis-input-error" className={styles.error} role="alert">{error}</p>}
-      {pending && <p className={styles.pending} role="status">正在启动分析…</p>}
-    </form>
+    <>
+      <form className={styles.form} aria-label="发起股票研究" onSubmit={submit}>
+        <div className={styles.wrapper}>
+          <input
+            ref={input}
+            className={styles.input}
+            aria-label="股票代码或公司名称"
+            aria-invalid={Boolean(error)}
+            aria-describedby={error ? 'analysis-input-error' : undefined}
+            autoComplete="off"
+            placeholder="输入股票代码或公司名称..."
+            value={query}
+            onChange={(event) => { pendingKey.current = undefined; setQuery(event.target.value); setError(''); }}
+            disabled={pending}
+          />
+          <button className={styles.submit} type="submit" aria-label="开始分析" disabled={pending || checking}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" width="22" height="22" aria-hidden="true">
+              <path d="M5 12h14" />
+              <path d="m12 5 7 7-7 7" />
+            </svg>
+          </button>
+        </div>
+        <div className={styles.hints}>
+          <span>示例：</span>
+          {examples.map((value) => (
+            <button key={value} type="button" disabled={pending} onClick={() => {
+              if (query !== value) pendingKey.current = undefined;
+              setQuery(value);
+              setError('');
+              input.current?.focus();
+            }}>{value}</button>
+          ))}
+        </div>
+        {error && <p id="analysis-input-error" className={styles.error} role="alert">{error}</p>}
+        {pending && <p className={styles.pending} role="status">正在启动分析…</p>}
+      </form>
+      {loginOpen && <LoginDialog onClose={() => {
+        setLoginOpen(false);
+        input.current?.focus();
+      }} />}
+    </>
   );
 }

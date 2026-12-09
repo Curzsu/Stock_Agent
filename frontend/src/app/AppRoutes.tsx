@@ -117,7 +117,7 @@ export function AppRoutes() {
                 <h1><span>智能</span><span>金融分析</span></h1>
                 <p>输入股票代码或公司名称，获取多维度深度分析报告</p>
                 <div id="analysis-entry" ref={analysisEntry} className={styles.heroEntry} tabIndex={-1}>
-                  <PrivateContent anonymous="prompt"><AnalysisForm /></PrivateContent>
+                  <AnalysisForm />
                 </div>
               </div>
             </section>
