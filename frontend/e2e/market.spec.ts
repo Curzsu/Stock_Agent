@@ -145,6 +145,14 @@ test('home sections fade in by default and stagger history cards', async ({ page
   ] } }));
   await page.goto('/react-preview/');
   const heading = page.getByRole('heading', { name: '上证指数行情' }).locator('..');
+  const guide = page.getByRole('region', { name: '如何获得一份深度分析' });
+  const faq = page.getByRole('region', { name: '常见问题' });
+  const guideRevealTargets = [
+    guide.getByRole('heading', { level: 2 }),
+    guide.getByRole('list'),
+    faq.getByRole('heading', { level: 2 }),
+    faq.locator('details').first().locator('..'),
+  ];
   const history = page.getByRole('region', { name: '历史报告' });
   const cards = history.getByRole('listitem');
   const heroTitle = page.getByRole('heading', { name: '智能 金融分析' });
@@ -152,6 +160,7 @@ test('home sections fade in by default and stagger history cards', async ({ page
   await expect(page.locator('html')).not.toHaveClass(/lenis-stopped/);
   await expect(heading).toHaveCSS('opacity', '0');
   await expect(cards.first().locator('..')).toHaveCSS('opacity', '0');
+  for (const target of guideRevealTargets) await expect(target).toHaveCSS('opacity', '0');
 
   await heading.evaluate((node) => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
   await expect(heading).toHaveCSS('animation-duration', '0.9s');
@@ -159,6 +168,10 @@ test('home sections fade in by default and stagger history cards', async ({ page
   const chart = page.getByRole('img', { name: '上证指数历史行情' }).locator('..');
   await chart.scrollIntoViewIfNeeded();
   await expect.poll(() => chart.evaluate((node) => node.getAnimations().length)).toBe(1);
+  for (const target of guideRevealTargets) {
+    await target.evaluate((node) => node.scrollIntoView({ block: 'start', behavior: 'instant' }));
+    await expect(target).toHaveCSS('animation-name', 'finexScrollReveal');
+  }
   await cards.first().scrollIntoViewIfNeeded();
   await expect.poll(() => cards.first().evaluate((node) => node.getAnimations().length)).toBe(1);
   await expect(cards.first()).toHaveCSS('animation-duration', '0.7s');
@@ -178,6 +191,10 @@ test('home sections fade in by default and stagger history cards', async ({ page
   await heading.evaluate((node) => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
   await expect(heading).toHaveCSS('animation-name', 'finexFadeIn');
   await expect(heading).toHaveCSS('animation-duration', '0.9s');
+  for (const target of guideRevealTargets) {
+    await target.evaluate((node) => node.scrollIntoView({ block: 'start', behavior: 'instant' }));
+    await expect(target).toHaveCSS('animation-name', 'finexFadeIn');
+  }
 });
 
 test('the hero fades in after returning from login', async ({ page }) => {

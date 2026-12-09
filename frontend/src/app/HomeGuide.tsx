@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { useScrollReveal } from '../shared/ui/useScrollReveal';
 import styles from './HomeGuide.module.css';
 
 const steps = [
@@ -27,11 +29,20 @@ const questions = [
 ];
 
 export function HomeGuide() {
+  const [guideHeading, setGuideHeading] = useState<HTMLHeadingElement | null>(null);
+  const [stepList, setStepList] = useState<HTMLOListElement | null>(null);
+  const [faqHeading, setFaqHeading] = useState<HTMLHeadingElement | null>(null);
+  const [questionList, setQuestionList] = useState<HTMLDivElement | null>(null);
+  useScrollReveal(guideHeading, true);
+  useScrollReveal(stepList, true);
+  useScrollReveal(faqHeading, true);
+  useScrollReveal(questionList, true);
+
   return (
     <>
       <section className={styles.section} aria-labelledby="analysis-guide-title">
-        <h2 id="analysis-guide-title">如何获得一份深度分析</h2>
-        <ol className={styles.steps}>
+        <h2 id="analysis-guide-title" ref={setGuideHeading}>如何获得一份深度分析</h2>
+        <ol className={styles.steps} ref={setStepList}>
           {steps.map(({ title, description }) => (
             <li key={title}>
               <h3>{title}</h3>
@@ -41,8 +52,8 @@ export function HomeGuide() {
         </ol>
       </section>
       <section className={`${styles.section} ${styles.faq}`} aria-labelledby="analysis-faq-title">
-        <h2 id="analysis-faq-title">常见问题</h2>
-        <div className={styles.questions}>
+        <h2 id="analysis-faq-title" ref={setFaqHeading}>常见问题</h2>
+        <div className={styles.questions} ref={setQuestionList}>
           {questions.map(({ question, answer }) => (
             <details key={question}>
               <summary>{question}</summary>
