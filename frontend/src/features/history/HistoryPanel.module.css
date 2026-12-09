@@ -3,24 +3,25 @@
 .header, .controls { display: flex; align-items: center; flex-wrap: wrap; }
 .header { justify-content: space-between; gap: 16px; margin-bottom: 18px; }
 .header h1, .header h2 { margin: 0; color: #0a0a0a; font-size: 24px; font-weight: 500; }
+.titleGroup { display: flex; align-items: center; gap: 10px; }
 .controls { gap: 8px; font-size: .875rem; line-height: 1; }
 .count, .historyLink { display: inline-flex; align-items: center; border-radius: 999px; white-space: nowrap; }
 .count {
   padding: 7px 10px;
   background: rgba(128,97,39,.07);
   color: var(--wb-muted);
+  font-size: .875rem;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 .historyLink {
   min-height: 40px;
-  gap: 6px;
   padding: 0 12px;
   background: rgba(73,111,92,.09);
   color: var(--wb-green);
   text-decoration: none;
 }
 .historyLink:hover { background: rgba(73,111,92,.16); }
-.historyLink span { font: 1rem/1 system-ui, sans-serif; }
 .pager {
   display: inline-flex;
   flex: none;
