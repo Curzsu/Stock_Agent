@@ -167,7 +167,7 @@ async def mark_private_responses(request: Request, call_next):
     path = request.url.path
     if path in {"/api/session", "/api/analyze", "/api/history"} or path.startswith((
         "/api/status/", "/api/analysis/", "/api/result/", "/api/report-pdf/", "/api/history/",
-        "/api/ops/", "/api/config",
+        "/api/ops/", "/api/config", "/api/session/",
     )):
         response.headers["Cache-Control"] = "no-store"
     return response
@@ -177,6 +177,10 @@ async def mark_private_responses(request: Request, call_next):
 async def validate_request_response(request: Request, exc: RequestValidationError):
     if request.url.path == "/api/session" and request.method == "POST":
         return JSONResponse({"detail": "用户名或密码格式无效"}, status_code=422)
+    if request.url.path == "/api/session/username":
+        return JSONResponse({"detail": "用户名须为 1–64 位英文字母、数字、点、下划线或连字符"}, status_code=422)
+    if request.url.path == "/api/session/password":
+        return JSONResponse({"detail": "请输入当前密码，新密码须为 12–256 个字符"}, status_code=422)
     if request.url.path == "/api/ops/users" and request.method == "POST":
         return JSONResponse({"detail": "用户名须为 1–64 位字母、数字、点、下划线或连字符，密码须为 12–256 个字符"},
                             status_code=422)

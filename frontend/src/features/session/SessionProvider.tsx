@@ -1,37 +1,55 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { HttpError, requestJson } from '../../shared/api/getJson';
-import { SESSION_CHANNEL, SessionContext, userKey, type Credentials, type Session, type SessionScope } from './SessionContext';
+import { HttpError, readJson, requestJson } from '../../shared/api/getJson';
+import {
+  fetchPrivate, privateJson, SESSION_CHANNEL, SessionContext, userKey,
+  type Credentials, type PasswordChange, type Session, type SessionScope, type UsernameChange,
+} from './SessionContext';
+
+interface AuthenticatedSession {
+  scope: SessionScope;
+  session: Session;
+  controller: AbortController;
+}
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const client = useQueryClient();
-  const current = useRef<{ scope: SessionScope; controller: AbortController } | null>(null);
+  const current = useRef<AuthenticatedSession | null>(null);
   const verification = useRef<AbortController | null>(null);
   const channel = useRef<BroadcastChannel | null>(null);
   const changing = useRef(false);
-  const [scope, setScope] = useState<SessionScope | null>(null);
+  const [authenticated, setAuthenticated] = useState<AuthenticatedSession | null>(null);
   const [checking, setChecking] = useState(true);
   const [error, setError] = useState('');
+  const [passwordChanged, setPasswordChanged] = useState(false);
 
   const clear = useCallback(() => {
     const previous = current.current;
     if (!previous) return;
     current.current = null;
     previous.controller.abort();
-    const queryKey = userKey(previous.scope.session.user_id);
+    const queryKey = userKey(previous.session.user_id);
     void client.cancelQueries({ queryKey });
     client.removeQueries({ queryKey });
-    setScope(null);
+    setAuthenticated(null);
   }, [client]);
 
   const broadcast = useCallback(() => channel.current?.postMessage('session-changed'), []);
 
   const accept = useCallback((session: Session, recheck: () => void) => {
-    if (current.current?.scope.session.csrf_token === session.csrf_token) return;
+    const previous = current.current;
+    if (previous && previous.session.csrf_token === session.csrf_token) {
+      if (previous.session.username !== session.username || previous.session.expires_at !== session.expires_at) {
+        const updated = { ...previous, session };
+        current.current = updated;
+        setAuthenticated(updated);
+      }
+      return;
+    }
     clear();
     const controller = new AbortController();
-    const next: SessionScope = {
-      session,
+    const scope: SessionScope = {
+      session: { user_id: session.user_id, csrf_token: session.csrf_token },
       signal: controller.signal,
       invalidate: () => {
         if (controller.signal.aborted) return;
@@ -40,8 +58,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         recheck();
       },
     };
-    current.current = { scope: next, controller };
-    setScope(next);
+    const next = { scope, session, controller };
+    current.current = next;
+    setPasswordChanged(false);
+    setAuthenticated(next);
 
   }, [clear, broadcast]);
 
@@ -58,7 +78,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         cache: 'no-store', signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]),
       });
       if (request.signal.aborted) return;
-      const previous = current.current?.scope.session;
+      const previous = current.current?.session;
       accept(session, () => { void verify(); });
       if (previous && previous.csrf_token !== session.csrf_token) broadcast();
       return session;
@@ -84,9 +104,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const connection = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(SESSION_CHANNEL);
     channel.current = connection;
     const changed = ({ data }: MessageEvent) => {
-      const userId = current.current?.scope.session.user_id;
+      const userId = current.current?.session.user_id;
       if (data === 'session-changed' || (userId && data?.disabledUserId === userId)) {
         void verify(true);
+      } else if (userId && data?.updatedUserId === userId) {
+        void verify();
       }
     };
     const visible = () => {
@@ -109,13 +131,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     };
   }, [clear, verify]);
 
+  const scope = authenticated?.scope ?? null;
+  const session = authenticated?.session ?? null;
+  const expiresAt = session?.expires_at;
   useEffect(() => {
-    if (!scope) return;
-    const expiry = Date.parse(scope.session.expires_at);
+    if (!scope || !expiresAt) return;
+    const expiry = Date.parse(expiresAt);
     if (!Number.isFinite(expiry)) return;
     const timer = window.setTimeout(() => scope.invalidate(), Math.max(0, expiry - Date.now()));
     return () => window.clearTimeout(timer);
-  }, [scope]);
+  }, [scope, expiresAt]);
 
   async function login(credentials: Credentials) {
     if (changing.current) return;
@@ -146,7 +171,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }
 
   async function logout() {
-    const previous = current.current?.scope.session;
+    const previous = current.current?.session;
     if (!previous || changing.current) return;
     changing.current = true;
     verification.current?.abort();
@@ -169,7 +194,41 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (failed && confirmed) setError('未能退出登录，请重试。');
   }
 
+  async function changeUsername(credentials: UsernameChange) {
+    const active = current.current?.scope;
+    if (!active) throw new Error('请重新登录。');
+    await privateJson<Session>(active, '/api/session/username', {
+      method: 'PATCH', signal: AbortSignal.timeout(15000),
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(credentials),
+    });
+    channel.current?.postMessage({ updatedUserId: active.session.user_id });
+    await verify();
+  }
+
+  async function changePassword(credentials: PasswordChange) {
+    const active = current.current?.scope;
+    if (!active) throw new Error('请重新登录。');
+    try {
+      const response = await fetchPrivate(active, '/api/session/password', {
+        method: 'PUT', signal: AbortSignal.timeout(15000),
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(credentials),
+      });
+      if (!response.ok) await readJson(response);
+    } catch (failure) {
+      if (!(failure instanceof HttpError) && !active.signal.aborted) {
+        broadcast();
+        void verify();
+      }
+      throw failure;
+    }
+    setPasswordChanged(true);
+    if (current.current?.scope === active) clear();
+    broadcast();
+    await verify();
+  }
+
   return <SessionContext.Provider value={{
-    scope, checking, error, refresh: () => { void verify(); }, login, logout,
+    scope, session, checking, error, passwordChanged,
+    refresh: () => { void verify(); }, login, logout, changeUsername, changePassword,
   }}>{children}</SessionContext.Provider>;
 }

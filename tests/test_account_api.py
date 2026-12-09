@@ -31,6 +31,10 @@ class TestAnonymousAccess(unittest.TestCase):
                 ("GET", "/api/history", {}),
                 ("GET", "/api/report-pdf/missing/status", {}),
                 ("GET", "/api/session", {}),
+                ("PATCH", "/api/session/username", {"json": {"username": "updated", "current_password": "example"}}),
+                ("PUT", "/api/session/password", {"json": {
+                    "current_password": "example", "new_password": "new-example-password",
+                }}),
             ):
                 with self.subTest(path=path):
                     response = browser.request(method, path, headers=ORIGIN, **kwargs)
@@ -62,6 +66,12 @@ class TestAnonymousAccess(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
         self.assertNotIn("private-input", response.text)
         self.assertEqual(response.headers["Cache-Control"], "no-store")
+
+    def test_account_contract_declares_validation_errors(self):
+        paths = server.app.openapi()["paths"]
+        for method, path in (("patch", "/api/session/username"), ("put", "/api/session/password")):
+            with self.subTest(path=path):
+                self.assertIn("ApiError", str(paths[path][method]["responses"]["422"]))
 
 
 @unittest.skipUnless(os.getenv("FINEX_TEST_DATABASE_URL"), "Requires FINEX_TEST_DATABASE_URL")
@@ -182,6 +192,78 @@ class TestPostgresAccounts(unittest.TestCase):
         with psycopg.connect(self.database_url) as conn:
             conn.execute("UPDATE sessions SET expires_at = now() - interval '1 second'")
         self.assertEqual(self.bob.get("/api/session").status_code, 401)
+
+    def test_rename_keeps_user_id_and_all_sessions_and_uses_the_new_login_name(self):
+        from backend.accounts import create_user
+
+        username = "rename-test"
+        password = f"{username}-example-password"
+        create_user(self.database_url, username, password)
+        headers = self.login(self.alice, username)
+        self.login(self.bob, username)
+        before = self.alice.get("/api/session").json()
+        other = self.bob.get("/api/session").json()
+        path = "/api/session/username"
+        credentials = {"username": "Renamed.User", "current_password": password}
+        self.assertEqual(self.alice.patch(path, headers=ORIGIN, json=credentials).status_code, 403)
+        self.assertEqual(self.alice.patch(path, headers={**headers, "Origin": "http://foreign.test"},
+                                          json=credentials).status_code, 403)
+        self.assertEqual(self.alice.patch(path, headers=headers, json={**credentials, "username": "BOB"}).status_code, 409)
+        self.assertEqual(self.alice.patch(path, headers=headers,
+                                          json={**credentials, "current_password": "wrong"}).status_code, 400)
+
+        invalid = self.alice.patch(path, headers=headers, json={**credentials, "username": "private <<"})
+        self.assertEqual(invalid.status_code, 422)
+        self.assertNotIn("private <<", invalid.text)
+        self.assertEqual(invalid.headers["Cache-Control"], "no-store")
+
+        response = self.alice.patch(path, headers=headers, json=credentials)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(response.json(), {**before, "username": "renamed.user"})
+        self.assertEqual(self.bob.get("/api/session").json(), {**other, "username": "renamed.user"})
+        with client() as browser:
+            self.assertEqual(browser.post("/api/session", headers=ORIGIN,
+                                          json={"password": password, "username": username}).status_code, 401)
+            renamed = browser.post("/api/session", headers=ORIGIN,
+                                   json={"password": password, "username": "RENAMED.USER"})
+            self.assertEqual(renamed.status_code, 200, renamed.text)
+            self.assertEqual(renamed.json()["user_id"], before["user_id"])
+
+    def test_password_change_revokes_all_account_sessions_and_requires_the_new_password(self):
+        from backend.accounts import create_user
+
+        username = "password-test"
+        original_password = f"{username}-example-password"
+        new_password = "new-example-password"
+        create_user(self.database_url, username, original_password)
+        headers = self.login(self.alice, username)
+        self.login(self.bob, username)
+        path = "/api/session/password"
+        credentials = {"current_password": original_password, "new_password": new_password}
+
+        self.assertEqual(self.alice.put(path, headers=ORIGIN, json=credentials).status_code, 403)
+        self.assertEqual(self.alice.put(path, headers=headers,
+                                       json={**credentials, "current_password": "wrong"}).status_code, 400)
+        self.assertEqual(self.alice.put(path, headers=headers,
+                                       json={**credentials, "new_password": original_password}).status_code, 400)
+        invalid = self.alice.put(path, headers=headers, json={**credentials, "new_password": "private"})
+        self.assertEqual(invalid.status_code, 422)
+        self.assertNotIn("private", invalid.text)
+        self.assertEqual(invalid.headers["Cache-Control"], "no-store")
+
+        cookie = self.alice.cookies.get("finex_session")
+        changed = self.alice.put(path, headers=headers, json=credentials)
+        self.assertEqual(changed.status_code, 204, changed.text)
+        self.assertNotIn("Set-Cookie", changed.headers)
+        self.assertEqual(changed.headers["Cache-Control"], "no-store")
+        self.alice.cookies.set("finex_session", cookie)
+        self.assertEqual(self.alice.get("/api/session").status_code, 401)
+        self.assertEqual(self.bob.get("/api/session").status_code, 401)
+        for password, expected in ((original_password, 401), (new_password, 200)):
+            self.assertEqual(self.alice.post("/api/session", headers=ORIGIN, json={
+                "username": username, "password": password,
+            }).status_code, expected)
 
     def test_owner_only_routes_and_history_filter_before_limit(self):
         alice_headers = self.login(self.alice, "alice")

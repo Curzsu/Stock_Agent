@@ -33,6 +33,7 @@ dummy_hash = passwords.hash(secrets.token_urlsafe(32))
 session_cookie = APIKeyCookie(name=COOKIE_NAME, auto_error=False)
 router = APIRouter(prefix="/api/session", tags=["session"])
 SESSION_ERRORS = {status: {"model": ApiError} for status in (401, 403, 503)}
+CREDENTIAL_ERRORS = {**SESSION_ERRORS, 400: {"model": ApiError}, 422: {"model": ApiError}}
 
 
 class LoginRequest(BaseModel):
@@ -45,6 +46,16 @@ class SessionResponse(BaseModel):
     username: str
     csrf_token: str
     expires_at: datetime
+
+
+class ChangeUsernameRequest(BaseModel):
+    username: str = Field(pattern=USERNAME_PATTERN)
+    current_password: SecretStr = Field(min_length=1, max_length=256)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: SecretStr = Field(min_length=1, max_length=256)
+    new_password: SecretStr = Field(min_length=12, max_length=256)
 
 
 class CreateUserRequest(LoginRequest):
@@ -220,6 +231,56 @@ def login(credentials: LoginRequest, request: Request, response: Response) -> Se
 @router.get("", response_model=SessionResponse, responses=SESSION_ERRORS)
 def current_session(session: ActiveSession = Depends(require_session)) -> SessionResponse:
     return session.public()
+
+
+def verify_account_password(conn, session: ActiveSession, current_password: SecretStr) -> None:
+    # Use the same user-first lock order as login and account deactivation.
+    user = conn.execute(
+        "SELECT password_hash FROM users WHERE id = %s AND is_active FOR UPDATE",
+        (session.user_id,),
+    ).fetchone()
+    # Recheck the session after locking the user, since a credential change may have revoked it.
+    active = conn.execute(
+        """SELECT 1 FROM sessions WHERE token_hash = %s AND user_id = %s
+           AND expires_at > statement_timestamp() FOR UPDATE""",
+        (token_hash(session.token), session.user_id),
+    ).fetchone()
+    if user is None or active is None:
+        raise HTTPException(401, "请登录")
+    if not passwords.verify(current_password.get_secret_value(), user[0]):
+        raise HTTPException(400, "当前密码不正确")
+
+
+@router.patch(
+    "/username", response_model=SessionResponse,
+    responses={**CREDENTIAL_ERRORS, 409: {"model": ApiError}},
+)
+def change_username(
+    credentials: ChangeUsernameRequest, session: ActiveSession = Depends(require_session_write),
+) -> SessionResponse:
+    username = credentials.username.lower()
+    with account_db() as conn:
+        verify_account_password(conn, session, credentials.current_password)
+        try:
+            conn.execute("UPDATE users SET username = %s WHERE id = %s", (username, session.user_id))
+        except psycopg.errors.UniqueViolation as exc:
+            raise HTTPException(409, "用户名已被使用") from exc
+    return ActiveSession(session.user_id, username, session.token, session.expires_at).public()
+
+
+@router.put("/password", status_code=204, responses=CREDENTIAL_ERRORS)
+def change_password(
+    credentials: ChangePasswordRequest, session: ActiveSession = Depends(require_session_write),
+) -> Response:
+    new_password = credentials.new_password.get_secret_value()
+    with account_db() as conn:
+        verify_account_password(conn, session, credentials.current_password)
+        if credentials.current_password == credentials.new_password:
+            raise HTTPException(400, "新密码须与当前密码不同")
+        conn.execute("UPDATE users SET password_hash = %s WHERE id = %s", (passwords.hash(new_password), session.user_id))
+        conn.execute("DELETE FROM sessions WHERE user_id = %s", (session.user_id,))
+    # The database invalidates the old token. A cookie deletion could overwrite a fresh login in another tab.
+    return Response(status_code=204)
 
 
 @router.delete("", status_code=204, responses=SESSION_ERRORS)
