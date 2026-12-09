@@ -287,9 +287,18 @@ test('retry actions are enabled only when the session is terminal and idle', () 
   assert.equal(canRetryAgent({ status: 'degraded', progress: { value: 'failed' } }, 'failed'), true);
 });
 
+test('each failed analyst can be retried when synthesis fails', () => {
+  for (const agent of ['fundamental', 'technical', 'value', 'news']) {
+    const snapshot = { status: 'error', progress: { [agent]: 'failed', summary: 'failed' } };
+    assert.equal(canRetryAgent(snapshot, snapshot.progress[agent]), true);
+    assert.equal(canRetryAgent(snapshot, 'completed'), false);
+    assert.equal(canRetryAgent({ ...snapshot, agent_details: { summary: { status: 'running' } } }, 'failed'), false);
+  }
+});
+
 test('failed synthesis can be retried without restarting completed analysis', () => {
-  assert.equal(canRetryAgent({ status: 'error', progress: { summary: 'failed' } }, 'failed', 'summary'), true);
-  assert.equal(canRetryAgent({ status: 'error', progress: { summary: 'running' } }, 'failed', 'summary'), false);
+  assert.equal(canRetryAgent({ status: 'error', progress: { summary: 'failed' } }, 'failed'), true);
+  assert.equal(canRetryAgent({ status: 'error', progress: { summary: 'running' } }, 'failed'), false);
   const source = fs.readFileSync(path.join(__dirname, '../../frontend/index.html'), 'utf8');
   const summaryCard = source.slice(source.indexOf('data-agent="summary"'), source.indexOf('data-agent="summary"') + 2200);
   assert.match(summaryCard, /class="agent-retry"/);

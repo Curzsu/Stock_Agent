@@ -3,7 +3,10 @@ import { Link, useNavigate } from 'react-router';
 import { dimensionTitles } from '../reports/reportQueries';
 import { MarketPanel } from '../market/MarketPanel';
 import { PARTIAL_KEYS, type PartialResults } from './partialQuery';
-import { AGENTS, agentDetails, agentSummary, derivePhase, isTerminalStatus, type Agent, type AgentStatus, type AnalysisSnapshot } from './progress';
+import {
+  AGENTS, agentDetails, agentSummary, derivePhase, hasRunningAgents, isTerminalStatus,
+  type Agent, type AgentStatus, type AnalysisSnapshot,
+} from './progress';
 import { useAnalysisProgress } from './useAnalysisProgress';
 import { useRetryAnalysis } from './useRetryAnalysis';
 import styles from './WorkbenchPage.module.css';
@@ -65,11 +68,12 @@ function ResearchGrid({ snapshot, partial, retry }: {
   partial?: PartialResults;
   retry: ReturnType<typeof useRetryAnalysis>;
 }) {
-  const phase = derivePhase(snapshot);
+  const { status } = snapshot;
+  const canRetry = (status === 'completed' || status === 'degraded' || status === 'error')
+    && !hasRunningAgents(snapshot);
   const agents = AGENTS.map((agent, index) => {
     const detail = agentDetails(snapshot, agent);
-    const retryable = detail.status === 'failed'
-      && (phase === 'completed' || phase === 'degraded' || (phase === 'error' && agent === 'summary'));
+    const retryable = canRetry && detail.status === 'failed';
     return {
       agent,
       detail,

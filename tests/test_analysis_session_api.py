@@ -77,6 +77,31 @@ class TestAnalysisSessionApi(unittest.TestCase):
             "fundamental_analysis": "# 基本面\n\n盈利能力保持稳健。",
         })
 
+    def test_report_endpoint_derives_rating_from_synthesis(self):
+        self.session.status = "degraded"
+        self.session.result = {
+            "final_report": "# 分析报告\n\n## 投资建议\n\n- **预期超额涨跌幅：** +8.5%\n",
+            "fundamental_analysis": "其他观点：买入",
+        }
+
+        response = self.client.get("/api/result/session1")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["rating"], "增持")
+        self.assertEqual(response.json()["final_report"], self.session.result["final_report"])
+
+    def test_report_endpoint_displays_no_rating_without_a_usable_forecast(self):
+        self.session.status = "completed"
+        for final_report in (
+            "# 旧报告\n\n基本面稳健。",
+            "## 投资建议\n\n- **预期超额涨跌幅：** 无法估算\n",
+        ):
+            with self.subTest(final_report=final_report):
+                self.session.result = {"final_report": final_report}
+                response = self.client.get("/api/result/session1")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["rating"], "暂不评级")
+
     def test_pdf_failure_is_terminal_instead_of_pending_forever(self):
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory) / "report.md"

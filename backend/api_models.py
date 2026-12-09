@@ -67,6 +67,7 @@ class AnalysisReport(AnalysisFragments):
     stock_code: str = ""
     query: str = ""
     analysis_date: str = ""
+    rating: Literal["买入", "增持", "持有", "卖出", "暂不评级"] = "暂不评级"
     pdf_available: bool = False
     missing_dimensions: list[AgentName] = Field(default_factory=list)
 

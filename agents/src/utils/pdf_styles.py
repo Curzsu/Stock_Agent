@@ -104,6 +104,12 @@ def _rating_metadata(forecasts: list[str]) -> dict[str, str]:
     return {"finex-rating": rating, "finex-rating-excess": f"{forecast}%"}
 
 
+def extract_report_rating(md_content: str) -> str:
+    """Use the same forecast and thresholds as the PDF rating."""
+    _, _, forecasts = _prepare_markdown(polish_report_markdown(md_content))
+    return _rating_metadata(forecasts).get("finex-rating", "暂不评级")
+
+
 def _plain_metadata_text(value: str) -> str:
     return re.sub(r"[\x00-\x1f\x7f]+", " ", str(value or "")).strip()
 

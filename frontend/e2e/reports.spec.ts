@@ -110,6 +110,7 @@ test('opens a degraded report from history and downloads the PDF after it become
   await page.getByRole('link', { name: /贵州茅台/ }).click();
   await expect(page).toHaveURL(/\/app\/analysis\/report-1\/report$/);
   await expect(page.getByRole('heading', { name: '贵州茅台 分析报告' })).toBeVisible();
+  await expect(page.getByRole('article').locator('header').getByText('暂不评级', { exact: true })).toBeVisible();
   await expect(page.getByText('部分研究维度暂缺：技术面分析。')).toBeVisible();
   await expect(page.getByRole('cell', { name: '15.99%' })).toBeVisible();
   await expect(page.getByText('正在生成 PDF...')).toBeVisible();
@@ -167,6 +168,45 @@ test('retries a failed dimension and clears the previous report and PDF state', 
   expect(retries).toBe(1);
 });
 
+test('retries a failed analyst when synthesis also failed', async ({ page }) => {
+  let retryStarted = false;
+  let retryFinished = false;
+  await stubApi(page, async (route, path) => {
+    if (path.startsWith('/api/status/')) {
+      await route.fulfill({ json: {
+        status: retryFinished ? 'completed' : retryStarted ? 'running' : 'error',
+        company_name: initial.company_name,
+        progress: {
+          fundamental: retryFinished ? 'completed' : retryStarted ? 'running' : 'failed',
+          technical: 'completed', value: 'completed', news: 'completed',
+          summary: retryFinished ? 'completed' : 'failed',
+        },
+        agent_details: { technical: { status: 'completed', summary: '已有技术面结果' } },
+      } });
+    } else if (path.endsWith('/retry/fundamental')) {
+      expect(route.request().method()).toBe('POST');
+      retryStarted = true;
+      await route.fulfill({ status: 202, json: { status: 'retrying' } });
+    } else if (path.endsWith('/partial')) {
+      await route.fulfill({ json: { results: { technical_analysis: '已有技术面结果' } } });
+    } else if (path.startsWith('/api/result/')) {
+      await route.fulfill({ json: { ...initial, final_report: '补齐基本面后的综合结论', missing_dimensions: [] } });
+    } else {
+      await route.fulfill({ status: 404, json: {} });
+    }
+  });
+
+  await page.goto(`${preview}/app/analysis/fundamental-retry`);
+  await expect(page.getByRole('button', { name: '重试综合研判' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '重试技术面分析' })).toHaveCount(0);
+  await page.getByRole('button', { name: '重试基本面分析' }).click({ timeout: 5000 });
+  await expect(page.getByRole('button', { name: '重试综合研判' })).toHaveCount(0);
+  await expect(page.getByText('正在核对财务质量、盈利能力与经营韧性。')).toBeVisible();
+  await expect(page.getByText('已有技术面结果', { exact: true }).first()).toBeVisible();
+  retryFinished = true;
+  await expect(page.getByText('补齐基本面后的综合结论')).toBeVisible({ timeout: 8000 });
+});
+
 test('keeps partial results on synthesis failure and checks current state after a conflict', async ({ page }) => {
   let retry = false;
   let reportRequests = 0;
@@ -218,7 +258,11 @@ for (const width of [1280, 390]) {
       if (path === '/api/history') {
         await route.fulfill({ json: { history: [{ analysis_id: 'visual', company_name: '贵州茅台', status: 'completed' }] } });
       } else if (path.startsWith('/api/result/')) {
-        await route.fulfill({ json: initial });
+        await route.fulfill({ json: {
+          ...initial,
+          rating: '增持',
+          final_report: '# 综合研判\n\n## 投资建议\n\n- **预期超额涨跌幅：** +8.5%',
+        } });
       } else {
         await route.fulfill({ status: 404, json: {} });
       }
@@ -232,6 +276,9 @@ for (const width of [1280, 390]) {
     expect(await card.evaluate(surface)).toEqual(await legacy.locator('.history-card').evaluate(surface));
     await card.getByRole('link').click();
     const report = page.getByRole('article');
+    const header = report.locator('header');
+    await expect(header.getByText('买入评级', { exact: true })).toBeInViewport();
+    await expect(header.getByText('增持', { exact: true })).toBeInViewport();
     expect(await report.evaluate(surface)).toEqual(await legacy.locator('#workbenchReport').evaluate(surface));
     expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(width);
   });

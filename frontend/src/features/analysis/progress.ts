@@ -18,10 +18,15 @@ const runningSummaries: Record<Agent, string> = {
   summary: '正在交叉验证四路研究，并生成综合研判。',
 };
 
-export function derivePhase({ status, progress, agent_details }: AnalysisSnapshot = {}) {
-  const running = AGENTS.some((agent) =>
+export function hasRunningAgents({ progress, agent_details }: AnalysisSnapshot) {
+  return AGENTS.some((agent) =>
     progress?.[agent] === 'running' || agent_details?.[agent]?.status === 'running',
   );
+}
+
+export function derivePhase(snapshot: AnalysisSnapshot = {}) {
+  const { status, progress } = snapshot;
+  const running = hasRunningAgents(snapshot);
   if (status === 'completed' && !running) return 'completed';
   if (status === 'degraded' && !running) return 'degraded';
   if (status === 'error') return 'error';
