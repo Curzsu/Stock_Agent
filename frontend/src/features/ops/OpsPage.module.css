@@ -44,6 +44,39 @@
 .list li { padding: 9px 0; border-top: 1px solid var(--wb-line); overflow-wrap: anywhere; }
 .list small { display: block; margin-top: 3px; color: var(--wb-muted); }
 
+.configButton, .configDialog > header button {
+  padding: 7px 12px;
+  border: 1px solid var(--wb-line);
+  border-radius: 8px;
+  background: var(--wb-paper-raised);
+  color: var(--wb-ink);
+  font: inherit;
+  font-size: .875rem;
+  cursor: pointer;
+}
+
+.configButton:hover, .configDialog > header button:hover { background: var(--wb-paper); }
+
+.configDialog {
+  width: min(560px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: clamp(16px, 4vw, 24px);
+  border: 1px solid var(--wb-line);
+  border-radius: 16px;
+  background: var(--warm-bg);
+  color: var(--wb-ink);
+  overscroll-behavior: contain;
+}
+
+.configDialog::backdrop { background: rgba(32, 25, 18, .46); }
+.configDialog h2 { margin: 0; }
+.configDialog .panel { margin-top: 16px; padding: 0; border: 0; background: none; box-shadow: none; }
+.configNote { color: var(--wb-muted); font-size: .875rem; }
+.checks { display: grid; gap: 6px; margin: 12px 0 0; font-size: .875rem; }
+.checks div { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.checks dt { font-weight: 600; }
+.checks dd { margin: 0; overflow-wrap: anywhere; }
+
 @media (max-width: 700px) {
   .grid { grid-template-columns: 1fr; }
 }

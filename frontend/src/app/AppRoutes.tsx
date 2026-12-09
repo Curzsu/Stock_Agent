@@ -5,6 +5,7 @@ import { AnalysisForm } from '../features/analysis/AnalysisForm';
 import { WorkbenchPage } from '../features/analysis/WorkbenchPage';
 import { HistoryPanel } from '../features/history/HistoryPanel';
 import { MarketPanel } from '../features/market/MarketPanel';
+import { ModelConfigControl } from '../features/ops/ModelConfigControl';
 import { taskKey, usePrivateSession } from '../features/session/SessionContext';
 import { AccountActions, LoginPage, PrivateContent } from '../features/session/SessionPages';
 import { useScrollReveal } from '../shared/ui/useScrollReveal';
@@ -110,6 +111,7 @@ export function AppRoutes() {
                 </div>
                 <div className={styles.heroActions}>
                   <a href={legacyHome}>打开 FINEX 工作台</a>
+                  <ModelConfigControl />
                   <AccountActions />
                 </div>
               </header>
