@@ -65,7 +65,7 @@ async function chartPixels(chart: Locator) {
   return chart.locator('canvas').first().evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
 }
 
-test('homepage company logos keep looping and can be manually paused', async ({ page }) => {
+test('homepage company logos loop in a larger edge-to-edge strip', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await mockMarket(page);
   await page.goto('/react-preview/');
@@ -74,7 +74,15 @@ test('homepage company logos keep looping and can be manually paused', async ({ 
   const logos = banner.getByRole('list');
   const track = logos.locator('..');
   const left = () => track.evaluate((node) => new DOMMatrixReadOnly(getComputedStyle(node).transform).m41);
+  const reachesBothEdges = () => banner.evaluate((node) => {
+    const { left, right } = node.getBoundingClientRect();
+    return left === 0 && right === document.documentElement.clientWidth;
+  });
   await expect(logos.getByRole('listitem')).toHaveCount(7);
+  await expect(banner.getByRole('button')).toHaveCount(0);
+  expect(await reachesBothEdges()).toBe(true);
+  expect((await banner.boundingBox())!.height).toBeGreaterThanOrEqual(88);
+  expect((await logos.locator('img').first().boundingBox())!.width).toBeGreaterThan(44);
   await expect(track).toHaveCSS('animation-iteration-count', 'infinite');
   await expect(page.locator('html')).not.toHaveClass(/lenis-stopped/);
   await track.locator('..').hover();
@@ -98,16 +106,11 @@ test('homepage company logos keep looping and can be manually paused', async ({ 
     images.every((image) => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0),
   )).toBe(true);
 
-  await banner.getByRole('button', { name: '暂停滚动公司标志' }).click();
-  await expect(track).toHaveCSS('animation-play-state', 'paused');
-  await banner.getByRole('button', { name: '继续滚动公司标志' }).click();
-  await expect(track).toHaveCSS('animation-play-state', 'running');
-
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 390, height: 900 });
   await expect(track).toHaveCSS('animation-iteration-count', 'infinite');
   await expect(track).toHaveCSS('animation-play-state', 'running');
-  await expect(banner.getByRole('button', { name: '暂停滚动公司标志' })).toBeVisible();
+  expect(await reachesBothEdges()).toBe(true);
   const mobileStart = await left();
   await expect.poll(left).toBeLessThan(mobileStart - 5);
   await expect(logos.getByRole('listitem')).toHaveCount(7);
