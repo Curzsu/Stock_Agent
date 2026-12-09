@@ -608,6 +608,12 @@ export interface components {
              */
             analysis_date?: string;
             /**
+             * Rating
+             * @default 暂不评级
+             * @enum {string}
+             */
+            rating?: "买入" | "增持" | "持有" | "卖出" | "暂不评级";
+            /**
              * Pdf Available
              * @default false
              */

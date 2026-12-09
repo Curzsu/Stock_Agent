@@ -68,6 +68,7 @@ from src.utils.baostock_helper import BaostockBlacklistedError, BaostockDataErro
 
 # Import shared PDF path derivation (P2-6: 消除三处重复的路径推断逻辑)
 from src.utils.pdf_converter import derive_pdf_path, get_pdf_status, is_pdf_generation_running
+from src.utils.pdf_styles import extract_report_rating
 
 # Import shared stock info extractor (P2-3: 合并 main.py 与 server.py 两套 extract_stock_info)
 from src.utils.stock_extractor import extract_stock_info, COMPANY_CODE_MAP
@@ -1129,7 +1130,11 @@ async def get_analysis_result(session: AnalysisStatus = Depends(require_owned_an
     if session.status not in {"completed", "degraded"}:
         raise HTTPException(status_code=400, detail=f"Analysis not completed. Current status: {session.status}")
 
-    return session.result
+    if session.result is None:
+        return None
+    rating = extract_report_rating(session.result.get("final_report") or "")
+    return {**session.result, "rating": rating}
+
 
 def resolve_report_pdf(session: AnalysisStatus) -> str | PdfState:
     if session.status not in {"completed", "degraded"}:

@@ -97,9 +97,18 @@ function Report({ id }: { id: string }) {
       <Link to={analysisPath}>返回研究工作台</Link>
       <article className={styles.report}>
         <header className={styles.header}>
-          <span>FINEX RESEARCH REPORT</span>
-          <h1>{data.company_name ? `${data.company_name} 分析报告` : '分析报告'}</h1>
-          <div className={styles.meta}><span>股票代码 <strong>{data.stock_code || '—'}</strong></span><span>分析日期 <strong>{data.analysis_date || '—'}</strong></span></div>
+          <div className={styles.identity}>
+            <span>FINEX RESEARCH REPORT</span>
+            <h1>{data.company_name ? `${data.company_name} 分析报告` : '分析报告'}</h1>
+            <div className={styles.meta}>
+              <span>股票代码 <strong>{data.stock_code || '—'}</strong></span>
+              <span>分析日期 <strong>{data.analysis_date || '—'}</strong></span>
+            </div>
+          </div>
+          <dl className={styles.rating}>
+            <dt>买入评级</dt>
+            <dd>{data.rating ?? '暂不评级'}</dd>
+          </dl>
         </header>
         {sections.length > 0 && (
           <nav className={styles.toc} aria-label="报告章节">
