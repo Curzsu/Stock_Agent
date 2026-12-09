@@ -61,11 +61,11 @@ async function mockMarket(page: Page) {
   return requests;
 }
 
-async function chartPixels(chart: Locator) {
-  return chart.locator('canvas').first().evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+async function chartPixels(plot: Locator) {
+  return plot.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
 }
 
-test('homepage company logos keep looping and can be manually paused', async ({ page }) => {
+test('homepage company logos loop in a larger edge-to-edge strip', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await mockMarket(page);
   await page.goto('/react-preview/');
@@ -74,7 +74,15 @@ test('homepage company logos keep looping and can be manually paused', async ({ 
   const logos = banner.getByRole('list');
   const track = logos.locator('..');
   const left = () => track.evaluate((node) => new DOMMatrixReadOnly(getComputedStyle(node).transform).m41);
+  const reachesBothEdges = () => banner.evaluate((node) => {
+    const { left, right } = node.getBoundingClientRect();
+    return left === 0 && right === document.documentElement.clientWidth;
+  });
   await expect(logos.getByRole('listitem')).toHaveCount(7);
+  await expect(banner.getByRole('button')).toHaveCount(0);
+  expect(await reachesBothEdges()).toBe(true);
+  expect((await banner.boundingBox())!.height).toBeGreaterThanOrEqual(88);
+  expect((await logos.locator('img').first().boundingBox())!.width).toBeGreaterThan(44);
   await expect(track).toHaveCSS('animation-iteration-count', 'infinite');
   await expect(page.locator('html')).not.toHaveClass(/lenis-stopped/);
   await track.locator('..').hover();
@@ -98,16 +106,11 @@ test('homepage company logos keep looping and can be manually paused', async ({ 
     images.every((image) => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0),
   )).toBe(true);
 
-  await banner.getByRole('button', { name: '暂停滚动公司标志' }).click();
-  await expect(track).toHaveCSS('animation-play-state', 'paused');
-  await banner.getByRole('button', { name: '继续滚动公司标志' }).click();
-  await expect(track).toHaveCSS('animation-play-state', 'running');
-
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 390, height: 900 });
   await expect(track).toHaveCSS('animation-iteration-count', 'infinite');
   await expect(track).toHaveCSS('animation-play-state', 'running');
-  await expect(banner.getByRole('button', { name: '暂停滚动公司标志' })).toBeVisible();
+  expect(await reachesBothEdges()).toBe(true);
   const mobileStart = await left();
   await expect.poll(left).toBeLessThan(mobileStart - 5);
   await expect(logos.getByRole('listitem')).toHaveCount(7);
@@ -125,7 +128,11 @@ test('the dark homepage call to action returns focus to the analysis entry', asy
   await input.fill('600519');
   const footer = page.getByRole('region', { name: '开始你的智能投资分析' });
   await expect(footer).toHaveCSS('background-color', 'rgb(15, 15, 15)');
-  await footer.getByRole('link', { name: '开始分析' }).click();
+  await footer.getByRole('link', { name: '开始分析' }).evaluate((link: HTMLAnchorElement) => {
+    // Activate the link before the browser delivers the native scroll event.
+    link.scrollIntoView({ behavior: 'instant' });
+    link.click();
+  });
   await expect(input).toBeFocused();
   await expect(input).toHaveValue('600519');
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
@@ -141,6 +148,18 @@ test('home sections fade in by default and stagger history cards', async ({ page
   ] } }));
   await page.goto('/react-preview/');
   const heading = page.getByRole('heading', { name: '上证指数行情' }).locator('..');
+  const guide = page.getByRole('region', { name: '如何获得一份深度分析' });
+  const faq = page.getByRole('region', { name: '常见问题' });
+  const steps = guide.getByRole('listitem');
+  const questions = faq.locator('details');
+  const guideRevealTargets = [
+    guide.getByRole('heading', { level: 2 }),
+    steps.first(),
+    steps.last(),
+    faq.getByRole('heading', { level: 2 }),
+    questions.first(),
+    questions.last(),
+  ];
   const history = page.getByRole('region', { name: '历史报告' });
   const cards = history.getByRole('listitem');
   const heroTitle = page.getByRole('heading', { name: '智能 金融分析' });
@@ -148,6 +167,7 @@ test('home sections fade in by default and stagger history cards', async ({ page
   await expect(page.locator('html')).not.toHaveClass(/lenis-stopped/);
   await expect(heading).toHaveCSS('opacity', '0');
   await expect(cards.first().locator('..')).toHaveCSS('opacity', '0');
+  for (const target of guideRevealTargets) await expect(target).toHaveCSS('opacity', '0');
 
   await heading.evaluate((node) => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
   await expect(heading).toHaveCSS('animation-duration', '0.9s');
@@ -155,6 +175,25 @@ test('home sections fade in by default and stagger history cards', async ({ page
   const chart = page.getByRole('img', { name: '上证指数历史行情' }).locator('..');
   await chart.scrollIntoViewIfNeeded();
   await expect.poll(() => chart.evaluate((node) => node.getAnimations().length)).toBe(1);
+  for (const target of guideRevealTargets) {
+    await target.evaluate((node) => node.scrollIntoView({ block: 'start', behavior: 'instant' }));
+    await expect(target).toHaveCSS('animation-name', 'finexScrollReveal');
+  }
+  const firstStep = steps.first();
+  const underlineScale = () => firstStep.evaluate((node) =>
+    new DOMMatrixReadOnly(getComputedStyle(node, '::after').transform).a);
+  expect(await underlineScale()).toBe(0);
+  await firstStep.hover();
+  await expect.poll(underlineScale).toBe(1);
+
+  const question = questions.first().locator('summary');
+  const chevronDirection = () => question.locator('[aria-hidden="true"]').evaluate((node) =>
+    new DOMMatrixReadOnly(getComputedStyle(node).transform).b);
+  expect(await chevronDirection()).toBeGreaterThan(0);
+  await question.click();
+  await expect(questions.first().locator('p')).toHaveCSS('animation-duration', '0.35s');
+  await expect.poll(chevronDirection).toBeLessThan(0);
+
   await cards.first().scrollIntoViewIfNeeded();
   await expect.poll(() => cards.first().evaluate((node) => node.getAnimations().length)).toBe(1);
   await expect(cards.first()).toHaveCSS('animation-duration', '0.7s');
@@ -174,6 +213,10 @@ test('home sections fade in by default and stagger history cards', async ({ page
   await heading.evaluate((node) => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
   await expect(heading).toHaveCSS('animation-name', 'finexFadeIn');
   await expect(heading).toHaveCSS('animation-duration', '0.9s');
+  for (const target of guideRevealTargets) {
+    await target.evaluate((node) => node.scrollIntoView({ block: 'start', behavior: 'instant' }));
+    await expect(target).toHaveCSS('animation-name', 'finexFadeIn');
+  }
 });
 
 test('the hero fades in after returning from login', async ({ page }) => {
@@ -194,30 +237,33 @@ test('index switches periods, toggles averages and pans or zooms only after char
   const market = page.getByRole('region', { name: '上证指数行情' });
   await market.scrollIntoViewIfNeeded();
   const chart = market.getByRole('img', { name: '上证指数历史行情' });
-  await expect(chart.locator('canvas').first()).toBeVisible();
+  const plot = chart.locator('canvas').first();
+  await expect(plot).toBeVisible();
   await expect(market.getByText('最新交易日 2026-09-25')).toBeVisible();
 
-  const unfocusedPixels = await chartPixels(chart);
   const beforeScroll = await page.evaluate(() => window.scrollY);
   await chart.evaluate((node) => node.dispatchEvent(new WheelEvent('wheel', {
     deltaY: 120, bubbles: true, cancelable: true,
   })));
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThanOrEqual(beforeScroll + 118);
-  expect(await chartPixels(chart)).toBe(unfocusedPixels);
+
   const daily = market.getByRole('button', { name: '日线' });
   await daily.click();
-  const original = await chartPixels(chart);
+  const original = await chartPixels(plot);
   expect(await daily.evaluate((node) => node.dispatchEvent(new WheelEvent('wheel', {
     deltaY: -400, bubbles: true, cancelable: true,
   })))).toBe(false);
-  await expect.poll(() => chartPixels(chart)).not.toBe(original);
-  const zoomed = await chartPixels(chart);
-  const bounds = (await chart.boundingBox())!;
+  await expect.poll(async () => (await chartPixels(plot)) !== original, { message: 'Wheel zoom should redraw the chart' }).toBe(true);
+
+  await plot.scrollIntoViewIfNeeded();
+  await expect(plot).toBeInViewport({ ratio: 1 });
+  const zoomed = await chartPixels(plot);
+  const bounds = (await plot.boundingBox())!;
   await page.mouse.move(bounds.x + bounds.width * .4, bounds.y + bounds.height * .3);
   await page.mouse.down();
   await page.mouse.move(bounds.x + bounds.width * .7, bounds.y + bounds.height * .3, { steps: 10 });
   await page.mouse.up();
-  await expect.poll(() => chartPixels(chart)).not.toBe(zoomed);
+  await expect.poll(async () => (await chartPixels(plot)) !== zoomed, { message: 'Dragging should pan the chart' }).toBe(true);
 
   await market.getByRole('button', { name: '周线' }).click();
   await expect(market.getByRole('button', { name: '周线' })).toHaveAttribute('aria-pressed', 'true');

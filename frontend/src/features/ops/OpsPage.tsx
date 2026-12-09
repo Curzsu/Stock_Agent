@@ -7,6 +7,8 @@ import styles from './OpsPage.module.css';
 
 type Profiles = components['schemas']['ApiProfilesView'];
 type ProfileId = Profiles['active_profile'];
+type ProfileDraft = Partial<Record<'api_key' | 'base_url' | 'model', string>>;
+type ConnectivityTest = components['schemas']['ApiProfileTest'];
 type OperatorUser = components['schemas']['OperatorUser'];
 type OperatorTasks = components['schemas']['OperatorTasks'];
 const profileIds: ProfileId[] = ['A', 'B', 'C', 'D', 'E'];
@@ -36,6 +38,7 @@ function useAction() {
 
   return {
     pending, run,
+    clearFeedback: () => setResult(undefined),
     feedback: result && <p role={result.ok ? 'status' : 'alert'}>{result.text}</p>,
   };
 }
@@ -49,35 +52,38 @@ function jsonForm(method: string, body: object) {
   return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
 }
 
-function ProfileForm({ id, saved, action }: {
+function ProfileForm({ id, saved, draft, onDraftChange, action }: {
   id: ProfileId;
   saved: Profiles['profiles'][ProfileId];
+  draft: ProfileDraft;
+  onDraftChange: (draft: ProfileDraft) => void;
   action: ReturnType<typeof useAction>;
 }) {
   const client = useQueryClient();
-  const [baseUrl, setBaseUrl] = useState<string>();
-  const [model, setModel] = useState<string>();
+  const [checks, setChecks] = useState<ConnectivityTest['checks']>();
+
+  function edit(field: keyof ProfileDraft, value: string) {
+    setChecks(undefined);
+    action.clearFeedback();
+    onDraftChange({ ...draft, [field]: value });
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = event.currentTarget;
-    const fields = new FormData(form);
-    const api_key = String(fields.get('api_key')).trim();
-    const body = { api_key: api_key || undefined, base_url: baseUrl?.trim(), model: model?.trim() };
+    const body = { api_key: draft.api_key?.trim() || undefined, base_url: draft.base_url?.trim(), model: draft.model?.trim() };
     const mode = ((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value;
     const url = '/api/config/profiles/' + id;
     void action.run(async () => {
+      setChecks(undefined);
       if (mode === 'test') {
-        const result = await requestJson<components['schemas']['ApiProfileTest']>(url + '/test', jsonForm('POST', body));
+        const result = await requestJson<ConnectivityTest>(url + '/test', jsonForm('POST', body));
+        setChecks(result.checks);
         if (!result.ok) throw new Error(result.error ?? '模型连接失败');
         return result.message ?? '连接正常';
       }
       const profiles = await requestJson<Profiles>(url + (mode === 'activate' ? '?activate=true' : ''), jsonForm('PUT', body));
-      const key = form.elements.namedItem('api_key');
-      if (key instanceof HTMLInputElement) key.value = '';
       client.setQueryData(profileKey, profiles);
-      setBaseUrl(undefined);
-      setModel(undefined);
+      onDraftChange({});
       return mode === 'activate' ? `已启用配置 ${id}` : `已保存配置 ${id}`;
     });
   }
@@ -85,43 +91,57 @@ function ProfileForm({ id, saved, action }: {
   return (
     <form onSubmit={submit}>
       <fieldset disabled={action.pending}>
-        <label>API Key<input name="api_key" type="password" autoComplete="off"
+        <label>API Key<input name="api_key" type="password" autoComplete="off" value={draft.api_key ?? ''}
+          onChange={(event) => edit('api_key', event.target.value)}
           placeholder={saved?.has_api_key ? '已保存，留空保留原密钥' : '输入 API Key'} /></label>
-        <label>Base URL<input name="base_url" type="url" value={baseUrl ?? saved?.base_url ?? ''}
-          onChange={(event) => setBaseUrl(event.target.value)} /></label>
-        <label>Model<input name="model" value={model ?? saved?.model ?? ''}
-          onChange={(event) => setModel(event.target.value)} /></label>
+        <label>Base URL<input name="base_url" type="url" value={draft.base_url ?? saved?.base_url ?? ''}
+          onChange={(event) => edit('base_url', event.target.value)} /></label>
+        <label>Model<input name="model" value={draft.model ?? saved?.model ?? ''}
+          onChange={(event) => edit('model', event.target.value)} /></label>
         <div className={styles.actions}>
           <button type="submit" value="save">保存</button>
           <button type="submit" value="test">测试连接</button>
           <button type="submit" value="activate">保存并启用</button>
         </div>
       </fieldset>
+      {checks && <dl className={styles.checks} aria-label="连通性检查结果">
+        <div><dt>对话接口</dt><dd>{checks.chat.message}</dd></div>
+        <div><dt>工具调用</dt><dd>{checks.tools.message}</dd></div>
+      </dl>}
     </form>
   );
 }
 
-function ModelProfiles() {
+export function ModelProfiles({ showHeading = true }: { showHeading?: boolean }) {
   const action = useAction();
   const [selected, setSelected] = useState<ProfileId>();
+  const [drafts, setDrafts] = useState<Partial<Record<ProfileId, ProfileDraft>>>({});
   const profiles = useQuery({
-    queryKey: profileKey, queryFn: ({ signal }) => getJson<Profiles>('/api/config/profiles', signal), retry: false,
+    queryKey: profileKey,
+    queryFn: ({ signal }) => requestJson<Profiles>('/api/config/profiles', { signal, cache: 'no-store' }),
+    retry: false,
   });
   const data = profiles.data;
   const id = selected ?? data?.active_profile;
 
   return (
     <section className={styles.panel}>
-      <h2>模型配置</h2>
+      {showHeading && <h2>模型配置</h2>}
       {data && id ? <>
         <div className={styles.actions} role="group" aria-label="模型配置">
           {profileIds.map((profile) => (
-            <button key={profile} type="button" disabled={action.pending} aria-pressed={id === profile} onClick={() => setSelected(profile)}>
+            <button key={profile} type="button" disabled={action.pending} aria-pressed={id === profile} onClick={() => {
+              if (profile === id) return;
+              action.clearFeedback();
+              setSelected(profile);
+            }}>
               {profile}{data.active_profile === profile && ' · 当前使用'}
             </button>
           ))}
         </div>
-        <ProfileForm key={id} id={id} saved={data.profiles[id]} action={action} />
+        <p className={styles.configNote}>新分析使用当前启用的配置。</p>
+        <ProfileForm key={id} id={id} saved={data.profiles[id]} draft={drafts[id] ?? {}}
+          onDraftChange={(draft) => setDrafts((previous) => ({ ...previous, [id]: draft }))} action={action} />
         {action.feedback}
       </> : <LoadStatus error={profiles.error} reload={() => { void profiles.refetch(); }} />}
     </section>

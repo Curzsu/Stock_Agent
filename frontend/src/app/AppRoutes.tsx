@@ -5,16 +5,17 @@ import { AnalysisForm } from '../features/analysis/AnalysisForm';
 import { WorkbenchPage } from '../features/analysis/WorkbenchPage';
 import { HistoryPanel } from '../features/history/HistoryPanel';
 import { MarketPanel } from '../features/market/MarketPanel';
+import { ModelConfigControl } from '../features/ops/ModelConfigControl';
 import { taskKey, usePrivateSession } from '../features/session/SessionContext';
 import { AccountActions, LoginPage, PrivateContent } from '../features/session/SessionPages';
 import { useScrollReveal } from '../shared/ui/useScrollReveal';
 import accountStyles from '../features/session/Session.module.css';
 import { CompanyLogoStrip } from './CompanyLogoStrip';
+import { HomeGuide } from './HomeGuide';
 import { useReducedMotion } from './useReducedMotion';
 import { INTRO_LOCK_MS, usePageScroll } from './usePageScroll';
 import styles from './Preview.module.css';
 
-const legacyHome = import.meta.env.DEV ? 'http://127.0.0.1:8100/' : '/';
 const ReportPage = lazy(() => import('../features/reports/ReportPage'));
 
 function WorkbenchPreview() {
@@ -108,7 +109,7 @@ export function AppRoutes() {
                   <span className={styles.tagline}>金融分析智能体系统</span>
                 </div>
                 <div className={styles.heroActions}>
-                  <a href={legacyHome}>打开 FINEX 工作台</a>
+                  <ModelConfigControl />
                   <AccountActions />
                 </div>
               </header>
@@ -116,12 +117,13 @@ export function AppRoutes() {
                 <h1><span>智能</span><span>金融分析</span></h1>
                 <p>输入股票代码或公司名称，获取多维度深度分析报告</p>
                 <div id="analysis-entry" ref={analysisEntry} className={styles.heroEntry} tabIndex={-1}>
-                  <PrivateContent anonymous="prompt"><AnalysisForm /></PrivateContent>
+                  <AnalysisForm />
                 </div>
               </div>
             </section>
             <CompanyLogoStrip />
             <MarketPanel variant="index" reveal />
+            <HomeGuide />
             <PrivateContent anonymous="hide"><HistoryPanel reveal /></PrivateContent>
             <HomeAnalysisCallout onStart={goToAnalysis} />
           </>

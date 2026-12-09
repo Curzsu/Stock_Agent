@@ -1,5 +1,71 @@
 import { expect, test } from '@playwright/test';
 
+test('research home opens the existing model API profiles in a dialog', async ({ page }) => {
+  const profiles = Object.fromEntries(['A', 'B', 'C', 'D', 'E'].map((id) => [id, {
+    has_api_key: true, base_url: 'https://example.test/v1', model: `model-${id}`,
+  }]));
+  let active = 'A';
+  let reads = 0;
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/session') return route.fulfill({ status: 401, json: {} });
+    if (url.pathname === '/api/market-kline') return route.fulfill({ json: { ok: false, error: '离线测试' } });
+    if (url.pathname === '/api/config/profiles') {
+      reads++;
+      return route.fulfill({ json: { active_profile: active, profiles } });
+    }
+    if (url.pathname === '/api/config/profiles/B/test') {
+      expect(route.request().postDataJSON()).toEqual({ api_key: 'fixture-key', model: 'new-model' });
+      return route.fulfill({ json: { ok: false, error: '模型不支持工具调用', checks: {
+        chat: { status: 'passed', message: '对话接口可用' },
+        tools: { status: 'failed', message: '未返回工具调用' },
+      } } });
+    }
+    if (url.pathname === '/api/config/profiles/B' && route.request().method() === 'PUT') {
+      const update = route.request().postDataJSON();
+      if (url.searchParams.get('activate') === 'true') active = 'B';
+      else {
+        expect(update).toEqual({ api_key: 'fixture-key', model: 'new-model' });
+        profiles.B.model = update.model;
+      }
+      return route.fulfill({ json: { active_profile: active, profiles } });
+    }
+    return route.fulfill({ status: 404, json: { detail: 'Unknown fixture request' } });
+  });
+
+  await page.goto('/react-preview/');
+  const entry = page.getByRole('button', { name: '模型 API 配置', exact: true });
+  const search = page.getByRole('textbox', { name: '股票代码或公司名称' });
+  await search.fill('600519');
+  expect(reads).toBe(0);
+  await entry.click();
+  const dialog = page.getByRole('dialog', { name: '模型 API 配置' });
+  await expect(dialog.getByRole('group', { name: '模型配置' }).getByRole('button')).toHaveCount(5);
+  await expect(dialog.getByRole('button', { name: 'A · 当前使用' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'B', exact: true }).click();
+  const key = dialog.getByLabel('API Key', { exact: true });
+  const model = dialog.getByLabel('Model', { exact: true });
+  await expect(key).toHaveValue('');
+  await key.fill('fixture-key');
+  await model.fill('new-model');
+  await dialog.getByRole('button', { name: 'C', exact: true }).click();
+  await dialog.getByRole('button', { name: 'B', exact: true }).click();
+  await expect(model).toHaveValue('new-model');
+  await dialog.getByRole('button', { name: '测试连接' }).click();
+  await expect(dialog.getByText('对话接口可用')).toBeVisible();
+  await expect(dialog.getByText('未返回工具调用')).toBeVisible();
+  await expect(dialog.getByRole('alert')).toHaveText('模型不支持工具调用');
+  await dialog.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(key).toHaveValue('');
+  await expect(dialog.getByRole('button', { name: 'A · 当前使用' })).toBeVisible();
+  await dialog.getByRole('button', { name: '保存并启用' }).click();
+  await expect(dialog.getByRole('button', { name: 'B · 当前使用' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(entry).toBeFocused();
+  await expect(search).toHaveValue('600519');
+});
+
 test('local operations can switch model profiles, manage accounts and delete a task', async ({ page, baseURL }) => {
   const profileIds = ['A', 'B', 'C', 'D', 'E'];
   const profiles = Object.fromEntries(profileIds.map((id) => [id, { has_api_key: true, base_url: '', model: `model-${id}` }]));

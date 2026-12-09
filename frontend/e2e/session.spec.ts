@@ -54,6 +54,48 @@ async function signIn(page: Page, username: string) {
   await page.getByRole('button', { name: '登录', exact: true }).click();
 }
 
+test('home search opens a login dialog and keeps the stock query after sign-in', async ({ page, context }) => {
+  await stubSessions(context);
+  let analysisRequests = 0;
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/analyze') analysisRequests++;
+  });
+  await page.goto(preview);
+  const search = page.getByRole('textbox', { name: '股票代码或公司名称' });
+  const submit = page.getByRole('button', { name: '开始分析', exact: true });
+  const dialog = page.getByRole('dialog', { name: '登录 FINEX' });
+  await expect(search).toBeVisible();
+  await expect(page.getByRole('link', { name: '登录后开始分析' })).toHaveCount(0);
+  await expect(submit).toBeEnabled();
+  await search.fill('600519');
+  await search.press('Enter');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByLabel('用户名')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('600519');
+
+  await submit.click();
+  await expect(dialog).toBeVisible();
+  expect(analysisRequests).toBe(0);
+  await signIn(page, 'alice');
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL(/\/react-preview\/$/);
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('600519');
+  expect(analysisRequests).toBe(0);
+
+  const [analysis] = await Promise.all([
+    page.waitForRequest((request) => new URL(request.url()).pathname === '/api/analyze'),
+    search.press('Enter'),
+  ]);
+  expect(analysis.postDataJSON()).toEqual({ query: '600519' });
+  expect(analysis.headers()['x-csrf-token']).toBe('alice-csrf');
+  await page.getByRole('button', { name: '退出登录' }).click();
+  await expect(search).toHaveValue('');
+});
+
 test('a private link waits for login and preserves its path, query and fragment', async ({ page, context }) => {
   const api = await stubSessions(context);
   await page.goto(report);

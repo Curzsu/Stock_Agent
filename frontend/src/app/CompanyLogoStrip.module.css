@@ -1,18 +1,11 @@
 .strip {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: .4rem;
-  width: min(calc(100% - clamp(2rem, 8vw, 7rem)), 76rem);
-  margin-inline: auto;
-  padding: .55rem .5rem;
+  padding-block: .7rem;
   border-block: 1px solid rgba(128,97,39,.2);
-  background: linear-gradient(90deg, transparent, rgba(255,255,255,.57) 18% 82%, transparent);
+  background: rgba(255,255,255,.57);
 }
 
 .viewport {
   overflow: hidden;
-  mask-image: linear-gradient(90deg, transparent, #000 5%, #000 95%, transparent);
 }
 
 .track {
@@ -20,8 +13,6 @@
   width: max-content;
   animation: companyLogosLeft 38s linear infinite;
 }
-
-.track[data-paused] { animation-play-state: paused; }
 
 .list {
   display: flex;
@@ -36,10 +27,10 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  gap: .7rem;
-  width: clamp(10.25rem, 15vw, 12.5rem);
-  min-height: 3.25rem;
-  padding-inline: .8rem;
+  gap: .9rem;
+  width: max(clamp(12rem, 18vw, 15rem), calc(100vw / 7));
+  min-height: 4.25rem;
+  padding-inline: 1rem;
   border-inline-end: 1px solid rgba(128,97,39,.14);
   white-space: nowrap;
 }
@@ -54,45 +45,15 @@
   display: grid;
   gap: .18rem;
   color: var(--wb-ink);
-  font-size: .9375rem;
+  font-size: 1.125rem;
   line-height: 1.25;
 }
 
 .code {
   color: var(--wb-muted);
-  font-size: .75rem;
+  font-size: .9rem;
   font-variant-numeric: tabular-nums;
   letter-spacing: .05em;
-}
-
-.pause {
-  display: grid;
-  place-items: center;
-  width: 2.25rem;
-  height: 2.25rem;
-  padding: 0;
-  border: 1px solid rgba(128,97,39,.22);
-  border-radius: 50%;
-  color: var(--wb-gold);
-  background: transparent;
-  cursor: pointer;
-}
-
-.pause:hover { background: rgba(201,162,39,.10); }
-
-.pauseIcon {
-  width: .55rem;
-  height: .7rem;
-  border-inline: 2px solid currentColor;
-}
-
-.pause[data-paused] .pauseIcon {
-  width: 0;
-  height: 0;
-  margin-inline-start: 2px;
-  border: .34rem solid transparent;
-  border-inline-start: .52rem solid currentColor;
-  border-inline-end: 0;
 }
 
 @keyframes companyLogosLeft {

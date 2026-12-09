@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router';
 import { useSession } from './SessionContext';
 import styles from './Session.module.css';
@@ -20,7 +20,7 @@ function SessionStatus() {
 }
 
 export function PrivateContent({ children, anonymous = 'redirect' }: {
-  children: ReactNode; anonymous?: 'redirect' | 'prompt' | 'hide';
+  children: ReactNode; anonymous?: 'redirect' | 'hide';
 }) {
   const { scope, checking, error } = useSession();
   const { pathname, search, hash } = useLocation();
@@ -32,8 +32,7 @@ export function PrivateContent({ children, anonymous = 'redirect' }: {
   );
   if (anonymous === 'hide') return null;
   if (checking || error) return <SessionStatus />;
-  const path = loginPath(pathname + search + hash);
-  return anonymous === 'prompt' ? <Link className={styles.primary} to={path}>登录后开始分析</Link> : <Navigate replace to={path} />;
+  return <Navigate replace to={loginPath(pathname + search + hash)} />;
 }
 
 export function AccountActions() {
@@ -49,12 +48,10 @@ export function AccountActions() {
   ) : <Link to={loginPath(pathname + search + hash)}>登录</Link>;
 }
 
-export function LoginPage() {
-  const { scope, checking, error, login } = useSession();
-  const [params] = useSearchParams();
+function LoginForm({ heading, footer }: { heading: ReactNode; footer: ReactNode }) {
+  const { checking, error, login } = useSession();
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState('');
-  if (scope && !checking) return <Navigate replace to={returnPath(params.get('returnTo'))} />;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -71,16 +68,47 @@ export function LoginPage() {
   }
 
   return (
+    <form className={styles.card} onSubmit={(event) => { void submit(event); }}>
+      {heading}
+      <label>用户名<input name="username" autoComplete="username" required maxLength={64} /></label>
+      <label>密码<input name="password" type="password" autoComplete="current-password" required maxLength={256} /></label>
+      <button className={styles.primary} type="submit" disabled={pending || checking}>{pending ? '正在登录…' : '登录'}</button>
+      {failure && <p role="alert">{failure}</p>}
+      {(checking || error) && <SessionStatus />}
+      {footer}
+    </form>
+  );
+}
+
+export function LoginPage() {
+  const { scope, checking } = useSession();
+  const [params] = useSearchParams();
+  if (scope && !checking) return <Navigate replace to={returnPath(params.get('returnTo'))} />;
+
+  return (
     <section className={styles.login}>
-      <form className={styles.card} onSubmit={(event) => { void submit(event); }}>
-        <h1>登录 FINEX</h1>
-        <label>用户名<input name="username" autoComplete="username" required maxLength={64} /></label>
-        <label>密码<input name="password" type="password" autoComplete="current-password" required maxLength={256} /></label>
-        <button className={styles.primary} type="submit" disabled={pending || checking}>{pending ? '正在登录…' : '登录'}</button>
-        {failure && <p role="alert">{failure}</p>}
-        {(checking || error) && <SessionStatus />}
-        <Link to="/">返回首页</Link>
-      </form>
+      <LoginForm heading={<h1>登录 FINEX</h1>} footer={<Link to="/">返回首页</Link>} />
     </section>
+  );
+}
+
+export function LoginDialog({ onClose }: { onClose: () => void }) {
+  const { scope, checking } = useSession();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const signedIn = Boolean(scope && !checking);
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    if (signedIn) element.close();
+    else if (!element.open) element.showModal();
+  }, [signedIn]);
+
+  return (
+    <dialog ref={dialog} className={styles.dialog} aria-labelledby="analysis-login-title" onClose={onClose} data-scroll-region>
+      <LoginForm
+        heading={<h2 id="analysis-login-title">登录 FINEX</h2>}
+        footer={<button className={styles.cancel} type="button" onClick={() => dialog.current?.close()}>取消</button>}
+      />
+    </dialog>
   );
 }
