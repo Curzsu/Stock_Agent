@@ -26,9 +26,24 @@
 }
 
 .steps li {
+  position: relative;
+  overflow: hidden;
   padding: 1.5rem;
   border-radius: 1.25rem;
 }
+
+.steps li::after {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: linear-gradient(90deg, var(--gold), #e8d48b);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform .5s var(--reveal-easing);
+  content: "";
+}
+
+.steps li:hover::after { transform: scaleX(1); }
 
 .steps li::marker {
   color: var(--wb-gold);
@@ -55,12 +70,40 @@
 .questions details { border-radius: .9rem; }
 
 .questions summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
   padding: 1.125rem 1.5rem;
   border-radius: inherit;
   cursor: pointer;
   font-weight: 600;
+  list-style: none;
 }
 
-.questions summary::marker { color: var(--wb-gold); }
+.questions summary::-webkit-details-marker { display: none; }
 .questions summary:focus-visible { outline: 2px solid var(--wb-gold); outline-offset: 3px; }
 .questions p { padding: 0 1.5rem 1.125rem; }
+
+.chevron {
+  flex: none;
+  width: .55rem;
+  height: .55rem;
+  border-right: 2px solid var(--wb-gold);
+  border-bottom: 2px solid var(--wb-gold);
+  transform: rotate(45deg);
+  transition: transform .35s var(--reveal-easing);
+}
+
+.questions details[open] .chevron { transform: rotate(225deg); }
+.questions details[open] p { animation: faqAnswerIn .35s var(--reveal-easing) both; }
+
+@keyframes faqAnswerIn {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .steps li::after, .chevron { transition: none; }
+  .questions details[open] p { animation-name: var(--reveal-keyframes); }
+}

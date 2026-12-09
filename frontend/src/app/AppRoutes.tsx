@@ -16,7 +16,6 @@ import { useReducedMotion } from './useReducedMotion';
 import { INTRO_LOCK_MS, usePageScroll } from './usePageScroll';
 import styles from './Preview.module.css';
 
-const legacyHome = import.meta.env.DEV ? 'http://127.0.0.1:8100/' : '/';
 const ReportPage = lazy(() => import('../features/reports/ReportPage'));
 
 function WorkbenchPreview() {
@@ -110,7 +109,6 @@ export function AppRoutes() {
                   <span className={styles.tagline}>金融分析智能体系统</span>
                 </div>
                 <div className={styles.heroActions}>
-                  <a href={legacyHome}>打开 FINEX 工作台</a>
                   <ModelConfigControl />
                   <AccountActions />
                 </div>

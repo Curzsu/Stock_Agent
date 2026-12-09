@@ -260,7 +260,7 @@ test('home enables wheel inertia by default in reduced-motion mode without switc
   await page.goto('/react-preview/');
   await expect(page.locator('html')).toHaveClass(/\blenis\b/);
   await expect(page.locator('html')).not.toHaveClass(/lenis-stopped/);
-  await expect(page.getByRole('link', { name: '打开 FINEX 工作台' })).toBeVisible();
+  await expect(page.getByRole('link', { name: '打开 FINEX 工作台' })).toHaveCount(0);
   await expect(page.getByRole('switch', { name: /惯性滚动|渐入动效/ })).toHaveCount(0);
   await page.mouse.move(24, 250);
   await page.mouse.wheel(0, 120);

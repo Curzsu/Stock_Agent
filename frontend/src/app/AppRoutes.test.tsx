@@ -16,10 +16,12 @@ function renderPath(path: string) {
 }
 
 describe('React preview routes', () => {
-  it('opens the existing FINEX workbench from the preview home', () => {
+  it('shows the analysis form and model configuration on the workbench home', () => {
     const html = renderPath('/react-preview/');
     expect(html).toContain('<h1><span>智能</span><span>金融分析</span></h1>');
-    expect(html).toContain('<a href="http://127.0.0.1:8100/">打开 FINEX 工作台</a>');
+    expect(html).toContain('aria-label="发起股票研究"');
+    expect(html).toContain('模型 API 配置');
+    expect(html).not.toContain('打开 FINEX 工作台');
   });
 
   it('waits for session verification before rendering a private workbench', () => {

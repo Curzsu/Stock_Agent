@@ -28,38 +28,46 @@ const questions = [
   },
 ];
 
+function GuideStep({ title, description }: typeof steps[number]) {
+  const [card, setCard] = useState<HTMLLIElement | null>(null);
+  useScrollReveal(card, true);
+  return (
+    <li ref={setCard}>
+      <h3>{title}</h3>
+      <p>{description}</p>
+    </li>
+  );
+}
+
+function FaqItem({ question, answer }: typeof questions[number]) {
+  const [item, setItem] = useState<HTMLDetailsElement | null>(null);
+  useScrollReveal(item, true);
+  return (
+    <details ref={setItem}>
+      <summary>{question}<span className={styles.chevron} aria-hidden="true" /></summary>
+      <p>{answer}</p>
+    </details>
+  );
+}
+
 export function HomeGuide() {
   const [guideHeading, setGuideHeading] = useState<HTMLHeadingElement | null>(null);
-  const [stepList, setStepList] = useState<HTMLOListElement | null>(null);
   const [faqHeading, setFaqHeading] = useState<HTMLHeadingElement | null>(null);
-  const [questionList, setQuestionList] = useState<HTMLDivElement | null>(null);
   useScrollReveal(guideHeading, true);
-  useScrollReveal(stepList, true);
   useScrollReveal(faqHeading, true);
-  useScrollReveal(questionList, true);
 
   return (
     <>
       <section className={styles.section} aria-labelledby="analysis-guide-title">
         <h2 id="analysis-guide-title" ref={setGuideHeading}>如何获得一份深度分析</h2>
-        <ol className={styles.steps} ref={setStepList}>
-          {steps.map(({ title, description }) => (
-            <li key={title}>
-              <h3>{title}</h3>
-              <p>{description}</p>
-            </li>
-          ))}
+        <ol className={styles.steps}>
+          {steps.map((step) => <GuideStep key={step.title} {...step} />)}
         </ol>
       </section>
       <section className={`${styles.section} ${styles.faq}`} aria-labelledby="analysis-faq-title">
         <h2 id="analysis-faq-title" ref={setFaqHeading}>常见问题</h2>
-        <div className={styles.questions} ref={setQuestionList}>
-          {questions.map(({ question, answer }) => (
-            <details key={question}>
-              <summary>{question}</summary>
-              <p>{answer}</p>
-            </details>
-          ))}
+        <div className={styles.questions}>
+          {questions.map((item) => <FaqItem key={item.question} {...item} />)}
         </div>
       </section>
     </>

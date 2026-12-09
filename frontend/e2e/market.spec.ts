@@ -150,11 +150,15 @@ test('home sections fade in by default and stagger history cards', async ({ page
   const heading = page.getByRole('heading', { name: '上证指数行情' }).locator('..');
   const guide = page.getByRole('region', { name: '如何获得一份深度分析' });
   const faq = page.getByRole('region', { name: '常见问题' });
+  const steps = guide.getByRole('listitem');
+  const questions = faq.locator('details');
   const guideRevealTargets = [
     guide.getByRole('heading', { level: 2 }),
-    guide.getByRole('list'),
+    steps.first(),
+    steps.last(),
     faq.getByRole('heading', { level: 2 }),
-    faq.locator('details').first().locator('..'),
+    questions.first(),
+    questions.last(),
   ];
   const history = page.getByRole('region', { name: '历史报告' });
   const cards = history.getByRole('listitem');
@@ -175,6 +179,21 @@ test('home sections fade in by default and stagger history cards', async ({ page
     await target.evaluate((node) => node.scrollIntoView({ block: 'start', behavior: 'instant' }));
     await expect(target).toHaveCSS('animation-name', 'finexScrollReveal');
   }
+  const firstStep = steps.first();
+  const underlineScale = () => firstStep.evaluate((node) =>
+    new DOMMatrixReadOnly(getComputedStyle(node, '::after').transform).a);
+  expect(await underlineScale()).toBe(0);
+  await firstStep.hover();
+  await expect.poll(underlineScale).toBe(1);
+
+  const question = questions.first().locator('summary');
+  const chevronDirection = () => question.locator('[aria-hidden="true"]').evaluate((node) =>
+    new DOMMatrixReadOnly(getComputedStyle(node).transform).b);
+  expect(await chevronDirection()).toBeGreaterThan(0);
+  await question.click();
+  await expect(questions.first().locator('p')).toHaveCSS('animation-duration', '0.35s');
+  await expect.poll(chevronDirection).toBeLessThan(0);
+
   await cards.first().scrollIntoViewIfNeeded();
   await expect.poll(() => cards.first().evaluate((node) => node.getAnimations().length)).toBe(1);
   await expect(cards.first()).toHaveCSS('animation-duration', '0.7s');
