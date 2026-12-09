@@ -25,6 +25,61 @@ async function stubApi(page: Page, handle: (route: Route, path: string) => Promi
   });
 }
 
+test('deletes history reports from the homepage and full list after confirmation', async ({ page }) => {
+  let reports = [
+    { analysis_id: 'ongoing', company_name: '进行中标的', status: 'running' },
+    { analysis_id: 'partial', company_name: '九阳股份', status: 'degraded', stock_code: '002242' },
+    { analysis_id: 'finished', company_name: '招商银行', status: 'completed', stock_code: '600036' },
+  ];
+  const attempts: string[] = [];
+  await stubApi(page, async (route, path) => {
+    if (path === '/api/history') {
+      await route.fulfill({ json: { history: reports } });
+    } else if (path.startsWith('/api/history/')) {
+      const id = path.split('/').at(-1)!;
+      expect(route.request().method()).toBe('DELETE');
+      expect(route.request().headers()['x-csrf-token']).toBe('fixture-csrf');
+      attempts.push(id);
+      if (attempts.length === 1) {
+        await route.fulfill({ status: 409, json: { detail: 'PDF 正在生成中，请完成后再删除研报' } });
+      } else {
+        reports = reports.filter((report) => report.analysis_id !== id);
+        await route.fulfill({ json: { status: 'deleted', analysis_id: id } });
+      }
+    } else {
+      await route.fulfill({ status: 404, json: { detail: '未找到' } });
+    }
+  });
+
+  await page.goto(`${preview}/`);
+  const history = page.getByRole('region', { name: '历史报告' });
+  const dialog = page.getByRole('dialog', { name: '删除报告' });
+  const remove = history.getByRole('button', { name: '删除招商银行报告' });
+  await expect(history.getByRole('button', { name: '删除进行中标的报告' })).toHaveCount(0);
+  await remove.click();
+  await expect(dialog.getByText(/招商银行/)).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '取消' })).toBeFocused();
+  await dialog.getByRole('button', { name: '取消' }).click();
+  await expect(dialog).toBeHidden();
+  expect(attempts).toHaveLength(0);
+
+  await remove.click();
+  await dialog.getByRole('button', { name: '确认删除' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText('PDF 正在生成中，请完成后再删除研报');
+  await dialog.getByRole('button', { name: '确认删除' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(history.getByRole('link', { name: /招商银行/ })).toHaveCount(0);
+  await expect(history.getByText('2 份报告')).toBeVisible();
+
+  await history.getByRole('link', { name: '查看全部' }).click();
+  await expect(page).toHaveURL(/\/app\/history$/);
+  await history.getByRole('button', { name: '删除九阳股份报告' }).click();
+  await dialog.getByRole('button', { name: '确认删除' }).click();
+  await expect(history.getByText('1 份报告')).toBeVisible();
+  await expect(history.getByRole('link', { name: /进行中标的/ })).toBeVisible();
+  expect(attempts).toEqual(['finished', 'finished', 'partial']);
+});
+
 test('opens a degraded report from history and downloads the PDF after it becomes ready', async ({ page }) => {
   const pdf = Buffer.from('%PDF-1.4\n%%EOF\n');
   let probes = 0;
