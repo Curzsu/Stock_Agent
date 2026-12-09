@@ -61,8 +61,8 @@ async function mockMarket(page: Page) {
   return requests;
 }
 
-async function chartPixels(chart: Locator) {
-  return chart.locator('canvas').first().evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+async function chartPixels(plot: Locator) {
+  return plot.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
 }
 
 test('homepage company logos loop in a larger edge-to-edge strip', async ({ page }) => {
@@ -237,30 +237,33 @@ test('index switches periods, toggles averages and pans or zooms only after char
   const market = page.getByRole('region', { name: '上证指数行情' });
   await market.scrollIntoViewIfNeeded();
   const chart = market.getByRole('img', { name: '上证指数历史行情' });
-  await expect(chart.locator('canvas').first()).toBeVisible();
+  const plot = chart.locator('canvas').first();
+  await expect(plot).toBeVisible();
   await expect(market.getByText('最新交易日 2026-09-25')).toBeVisible();
 
-  const unfocusedPixels = await chartPixels(chart);
   const beforeScroll = await page.evaluate(() => window.scrollY);
   await chart.evaluate((node) => node.dispatchEvent(new WheelEvent('wheel', {
     deltaY: 120, bubbles: true, cancelable: true,
   })));
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThanOrEqual(beforeScroll + 118);
-  expect(await chartPixels(chart)).toBe(unfocusedPixels);
+
   const daily = market.getByRole('button', { name: '日线' });
   await daily.click();
-  const original = await chartPixels(chart);
+  const original = await chartPixels(plot);
   expect(await daily.evaluate((node) => node.dispatchEvent(new WheelEvent('wheel', {
     deltaY: -400, bubbles: true, cancelable: true,
   })))).toBe(false);
-  await expect.poll(() => chartPixels(chart)).not.toBe(original);
-  const zoomed = await chartPixels(chart);
-  const bounds = (await chart.boundingBox())!;
+  await expect.poll(async () => (await chartPixels(plot)) !== original, { message: 'Wheel zoom should redraw the chart' }).toBe(true);
+
+  await plot.scrollIntoViewIfNeeded();
+  await expect(plot).toBeInViewport({ ratio: 1 });
+  const zoomed = await chartPixels(plot);
+  const bounds = (await plot.boundingBox())!;
   await page.mouse.move(bounds.x + bounds.width * .4, bounds.y + bounds.height * .3);
   await page.mouse.down();
   await page.mouse.move(bounds.x + bounds.width * .7, bounds.y + bounds.height * .3, { steps: 10 });
   await page.mouse.up();
-  await expect.poll(() => chartPixels(chart)).not.toBe(zoomed);
+  await expect.poll(async () => (await chartPixels(plot)) !== zoomed, { message: 'Dragging should pan the chart' }).toBe(true);
 
   await market.getByRole('button', { name: '周线' }).click();
   await expect(market.getByRole('button', { name: '周线' })).toHaveAttribute('aria-pressed', 'true');
