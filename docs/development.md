@@ -1,10 +1,54 @@
 # 开发与排障说明
 
-安装、启动和常用配置见 [项目 README](../README.md)。本页保留兼容层、重试和运行环境的细节。
+快速安装与启动见 [项目 README](../README.md)。本页汇总本机运行、账号与模型配置、备份恢复、兼容层、重试机制、本地检查与 API 调用细节。
+
+## 本机运行、账号与模型配置
+
+### 数据库、存储与并发
+
+- **本地 PostgreSQL**：首次运行 `python -m scripts.start_local` 会自动生成 PostgreSQL 密码并写入项目根目录的 `.env`，后续启动沿用。数据库默认监听 `127.0.0.1:5432`，数据保存在 Compose 命名卷中。
+  - 如需更改端口，在首次启动前于根目录 `.env` 设置 `POSTGRES_PORT` 与 `POSTGRES_PASSWORD`。
+  - 接入旧版已有 Compose 数据卷时，需沿用原 `POSTGRES_PASSWORD` 与自定义的 `COMPOSE_PROJECT_NAME`。
+  - 已配置 `DATABASE_URL` 的环境会直接连接指定数据库并执行迁移。请妥善保管本地 `.env` 中的凭据。
+- **报告存储与重启恢复**：任务与报告索引保存在 PostgreSQL，Markdown 和 PDF 默认写入 `agents/reports/workbench/<任务ID>/`，可通过 `FINEX_REPORT_DIR` 指定专用持久目录（原有未关联账号的文件可在本机归档中查找）。已完成任务重启后可继续查看；运行中或排队的任务会标记为中断并保留已完成片段。
+- **并发上限**：本机使用单个 FastAPI 执行进程。新建任务与维度重试共用并发上限，默认每账号 1 个、全局 3 个，可通过 `FINEX_MAX_USER_TASKS` 和 `FINEX_MAX_ACTIVE_TASKS` 调整。
+
+### 账号与本机运维页
+
+- **账号管理**：点击右上角头像可修改用户名或密码、查看历史报告、确认当前登录到期时间及退出登录。修改用户名或密码需验证当前密码；修改密码后，所有已登录设备需重新登录。直接打开个人历史、任务或报告直链时，登录后会自动跳回原页面。
+- **本机运维页（`http://127.0.0.1:8100/ops`）**：以本机回环连接为访问凭据，可创建或停用试用账号、查看各账号任务，并删除已结束的任务及报告。停用账号会立即撤销该账号的全部会话。
+
+### A–E 多档模型配置与密钥管理
+
+- 运维页的 A–E 各对应一套研究配置，每档均可分别设置「四维分析」（需支持工具调用）和「综合研判」并单独测试 API 连接。「综合研判」默认沿用本档四维配置，也可仅更换模型，或独立设置 API Key、Base URL 和 Model。「模型 API 配置」弹窗同样支持编辑。
+- 已设置 `USE_LOCAL_MODEL=local` 的环境默认继续使用本地 FinR1，也可为指定档位选择 API 综合模型。
+- 页面中的 API 配置仅允许通过本机 `localhost`、`127.0.0.1` 或 `[::1]` 修改；更换 Base URL 时需重新填写对应密钥。五套配置及启用状态保存在本机 `agents/.env` 中，请勿提交该文件。
+- 新任务会保存当前档位的两套模型配置快照，重试时使用任务创建时的加密版本。请妥善保管 `FINEX_MODEL_CONFIG_KEY`，并与数据库备份分开存放。
+- 在已设置 `DATABASE_URL` 的终端中，可使用以下命令管理模型配置版本：
+
+```bash
+python -m backend.accounts list-model-versions
+python -m backend.accounts revoke-model-version <版本ID>
+```
+
+### 常用环境变量
+
+常用配置在 `agents/.env` 中设置，完整选项见 [`agents/.env.example`](../agents/.env.example)：
+
+| 配置 | 默认值 | 含义 |
+| --- | --- | --- |
+| `FINEX_MODEL_CONFIG_KEY` | 无（必填） | 用于加密保存任务模型配置的 Fernet 密钥 |
+| `REACT_TIMEOUT_SECONDS` | `480` | 每个分析角色的执行总预算（秒），包含模型调用及工具等待 |
+| `ANALYSIS_FINAL_RESERVE_SECONDS` | `90` | 总预算内为精简收尾预留的时间（秒），至多占总预算的三分之一 |
+| `SUMMARY_MAX_TOKENS` | `12000` | 综合研判输出上限，需符合供应商限制 |
+| `LANGSMITH_TRACING` | `false` | 是否启用云端追踪，还需配置密钥及目标工作区/项目（见 [追踪配置说明](langsmith.md)） |
+| `PDF_TIMEOUT_SECONDS` | `300` | PDF 排版超时（秒） |
+| `FINEX_MAX_USER_TASKS` / `FINEX_MAX_ACTIVE_TASKS` | `1` / `3` | 单账号 / 全局并发研究与重试任务上限 |
+| `FINEX_REPORT_DIR` | `agents/reports/workbench` | 报告文件持久化根目录 |
 
 ## 本机备份与恢复
 
-用虚拟环境运行 `python -m scripts.start_local`，启动器会启动 PostgreSQL、执行迁移并启动 FastAPI。更新 React 后运行 `npm run build --prefix frontend`，工作台入口为 `http://127.0.0.1:8100/react-preview/`。[启动流程](../README.md#3-启动并发起研究)
+用虚拟环境运行 `python -m scripts.start_local`，启动器会启动 PostgreSQL、执行迁移并启动 FastAPI。更新 React 后运行 `npm run build --prefix frontend`，工作台入口为 `http://127.0.0.1:8100/`。[启动流程](../README.md#3-启动并访问)
 
 备份时先停止 FastAPI，确保任务和 PDF 文件在备份期间保持静止。保留 PostgreSQL 命名卷，并同时归档数据库和整个报告目录。默认目录为 `agents/reports/workbench`，如果设置了 `FINEX_REPORT_DIR`，使用该值。保管生成模型配置时使用的 `FINEX_MODEL_CONFIG_KEY`，与归档分开存放。
 
@@ -76,6 +120,7 @@ BaoStock 在实际 `send_msg` 前统计每次 SDK 发包，涵盖登录、登出
   避免继续使用被慢请求堵住的会话。服务端同步数据工具在线程中执行，协议循环保持可响应。
   BaoStock 的同机跨进程串行保护继续保留；工作线程本身不可强制取消，旧 MCP 进程退出负责清理残留任务。
 
+- 四维分析和综合研判各自在初次运行失败时自动补试一次，到达任务总时限时结束运行；自动重试后仍失败，可手动重试单项分析或综合研判。分析慢或失败时，先检查模型结束原因与工具错误，区分模型生成、数据等待及 PDF 排版。
 - 四路分析均无有效结果时停止汇总；部分维度缺失时只汇总成功取得的信息，并标明缺失项。修复前已生成的缺数据报告需重新分析。
 - 报告加载失败会自动尝试最多三次，也可手动重新加载。MCP 数据连接失效后，后续分析或单项重试会重建会话。
 - `SUMMARY_MAX_TOKENS` 默认为 12000，需符合模型及供应商的限制。遇到 `length` / `max_tokens` 截断时，自动重试一次并压缩正文；两次尝试共用 `REACT_TIMEOUT_SECONDS` 的默认 480 秒预算。
@@ -143,11 +188,34 @@ Web 行情/股票校验与 MCP 数据工具共用 `finex_data/baostock_runtime.p
 
 ## CI 与本地运行时检查
 
-常用检查命令见 [项目 README](../README.md)，CI 设计与测试范围见 [CI 设计](ci-design.md)。
+CI 使用 Python 3.10、Node.js 22 和 uv 0.8.12，在 PR 及 `v2.0` 推送后并行运行前端和后端离线检查，无需真实模型密钥。两组均通过时 `checks` 才会通过；浏览器测试失败时可从 GitHub Actions 下载 Playwright trace。完整设计与测试范围见 [CI 设计](ci-design.md)。
+
+在激活的虚拟环境中执行本地检查：
+
+```bash
+python -m pip install -r requirements-test.txt
+python scripts/run_ci_tests.py app
+node --check frontend/workbench.js
+node --test tests/frontend/test_workbench.cjs tests/frontend/test_workbench_chart.cjs
+npm ci --prefix frontend
+npm run check --prefix frontend
+npm exec --prefix frontend -- playwright install chromium
+npm run test:browser --prefix frontend
+uv sync --locked --directory mcp-server --python 3.10
+uv run --locked --no-sync --directory mcp-server python ../scripts/run_ci_tests.py mcp
+```
+
+改动 FastAPI 请求或响应契约后，从项目根目录刷新前端 OpenAPI 类型。双账号集成测试使用 `FINEX_TEST_DATABASE_URL` 指向的 PostgreSQL，并在独立的临时 schema 中运行：
+
+```bash
+python -m scripts.export_openapi .runtime/openapi.json
+npm run api:generate --prefix frontend
+```
+
 脚本忽略本机 `.env`，按文件启动独立 Python 进程，避免 Agent 与 MCP 都使用 `src` 包名造成冲突。
 失败、超时或未收集到测试都会返回失败状态；历史联网诊断脚本不纳入离线回归。
 
-完成 README 中的 MCP 依赖同步后，检查实际运行环境的依赖版本：
+完成上述 MCP 依赖同步后，检查实际运行环境的依赖版本：
 
 ```bash
 # Linux/macOS
@@ -163,3 +231,24 @@ python scripts/run_ci_tests.py runtime
 ```
 
 自动检查结果直接查看 Actions 日志。若需阻止失败 PR 合并，在 GitHub 仓库规则中将 `checks` 设为必过检查。
+
+## API 调用说明
+
+启动后可访问 [交互式 API 文档](http://127.0.0.1:8100/docs) 查看完整接口与参数。
+
+调用研究等写接口前，需先通过 `POST /api/session` 发送包含 `username` 与 `password` 的 JSON（并携带与服务入口一致的 `Origin` 请求头），保存响应返回的会话 Cookie 和 `csrf_token`；后续也可通过 `GET /api/session` 再次读取当前会话的 `csrf_token`。发起研究、重试、删除和退出等写请求需同时发送 `Origin` 和 `X-CSRF-Token`：
+
+```http
+POST /api/analyze
+Origin: http://127.0.0.1:8100
+Cookie: finex_session=<session-id>
+X-CSRF-Token: <csrf-token>
+Idempotency-Key: <unique-submission-id>
+Content-Type: application/json
+
+{"query": "比亚迪"}
+```
+
+响应返回 `analysis_id`，可通过 `/api/status/{analysis_id}` 查询进度、`/api/result/{analysis_id}` 获取结果，健康检查接口为 `/api/health`。
+
+每次新研究应使用新的 `Idempotency-Key`；如果提交响应丢失，手动重试时沿用同一标识和查询，服务端会返回原任务 ID。并发达到上限时返回 `429`，可稍后重试。
