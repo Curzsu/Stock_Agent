@@ -231,6 +231,101 @@ test('the hero fades in after returning from login', async ({ page }) => {
   await expect(page.locator('html')).not.toHaveClass(/lenis-stopped/);
 });
 
+test('index candles show Shanghai dates and daily, weekly and monthly changes when clicked', async ({ page }) => {
+  await page.clock.install();
+  await mockMarket(page);
+  const rows = [
+    ['2025-12-26', 100], ['2025-12-29', 103], ['2025-12-30', 107], ['2025-12-31', 110],
+    ['2026-01-02', 112], ['2026-01-05', 114], ['2026-01-06', 117], ['2026-01-07', 122],
+    ['2026-01-08', 120], ['2026-01-09', 121],
+  ] as const;
+  let releaseOlder!: () => void;
+  const olderResponse = new Promise<void>((resolve) => { releaseOlder = resolve; });
+  await page.route('**/api/market-kline?*', async (route) => {
+    if (Number(new URL(route.request().url()).searchParams.get('days')) > 90) await olderResponse;
+    await route.fulfill({ json: {
+      ok: true,
+      data: rows.map(([date, close]) => ({
+        time: Date.parse(date) / 1000 - 8 * 3600, open: close - 1, high: close + 1, low: close - 2, close, volume: 1000,
+      })),
+    } });
+  });
+  await page.goto('/react-preview/');
+  const market = page.getByRole('region', { name: '上证指数行情' });
+  await market.scrollIntoViewIfNeeded();
+  const plot = market.getByRole('img', { name: '上证指数历史行情' }).locator('canvas').first();
+  await expect(market.getByText('最新交易日 2026-01-09')).toBeVisible();
+  await expect(market.getByText('2026年', { exact: true })).toBeVisible();
+  await expect(market.getByText(/17:30/)).toBeVisible();
+
+  async function clickBar(position: number) {
+    // Let the chart library finish detecting a double click before selecting another candle.
+    await page.clock.runFor(500);
+    await plot.scrollIntoViewIfNeeded();
+    await expect(plot).toBeInViewport({ ratio: 1 });
+    const bounds = (await plot.boundingBox())!;
+    await page.mouse.click(bounds.x + bounds.width * position, bounds.y + bounds.height * .45);
+  }
+
+  await clickBar(.05);
+  await expect(market.getByText('2025-12-26 涨跌幅暂缺')).toBeVisible();
+  await clickBar(.85);
+  await expect(market.getByText('2026-01-08 涨跌幅 -1.64%')).toHaveAttribute('data-direction', 'down');
+  await clickBar(.95);
+  await expect(market.getByText('2026-01-09 涨跌幅 +0.83%')).toHaveAttribute('data-direction', 'up');
+
+  await market.getByRole('button', { name: '周线' }).click();
+  await expect(market.getByText('2026-01-09 涨跌幅 +0.83%')).toBeHidden();
+  const loadingHistory = market.getByText('正在加载更早行情…');
+  await expect(loadingHistory).toBeVisible();
+  releaseOlder();
+  await expect(loadingHistory).toBeHidden();
+  await clickBar(.85);
+  await expect(market.getByText('2026-01-05 至 2026-01-09 周涨跌幅 +8.04%')).toBeVisible();
+
+  await market.getByRole('button', { name: '月线' }).click();
+  await clickBar(.75);
+  const monthly = market.getByText('2026-01-02 至 2026-01-09 月涨跌幅 +10.00%');
+  await expect(monthly).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 900 });
+  await expect(monthly).toBeVisible();
+  expect(await monthly.evaluate((node) => {
+    const { left, right } = node.getBoundingClientRect();
+    return left >= 0 && right <= window.innerWidth;
+  })).toBe(true);
+});
+
+test('index zoom loads earlier candles and can retry a failed history request', async ({ page }) => {
+  await mockMarket(page);
+  let firstLoad = true;
+  const requests: number[] = [];
+  await page.route('**/api/market-kline?*', (route) => {
+    const days = Number(new URL(route.request().url()).searchParams.get('days'));
+    requests.push(days);
+    if (days > 90 && firstLoad) {
+      firstLoad = false;
+      return route.fulfill({ status: 503, json: { detail: '行情暂不可用' } });
+    }
+    return route.fulfill({ json: { ok: true, data: candles(Math.min(days, 360)) } });
+  });
+  await page.goto('/react-preview/');
+  const market = page.getByRole('region', { name: '上证指数行情' });
+  await market.scrollIntoViewIfNeeded();
+  const chart = market.getByRole('img', { name: '上证指数历史行情' });
+  await expect(chart.locator('canvas').first()).toBeVisible();
+  const daily = market.getByRole('button', { name: '日线' });
+  await daily.click();
+  const zoomOut = () => daily.dispatchEvent('wheel', { deltaY: 400, bubbles: true, cancelable: true });
+  await zoomOut();
+  const failed = market.getByText('更早行情暂时无法加载，请稍后再次缩放重试。');
+  await expect(failed).toBeVisible();
+  await expect(chart.locator('canvas').first()).toBeVisible();
+  await zoomOut();
+  await expect.poll(() => requests.filter((days) => days === 180)).toHaveLength(2);
+  await expect(failed).toBeHidden();
+  await expect(market.getByText('最新交易日 2026-09-25')).toBeVisible();
+});
+
 test('index switches periods, toggles averages and pans or zooms only after chart focus', async ({ page }) => {
   const requests = await mockMarket(page);
   await page.goto('/react-preview/');

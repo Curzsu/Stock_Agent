@@ -5,6 +5,7 @@ export type AveragePeriod = 5 | 10 | 20;
 export const AVERAGE_PERIODS = [5, 10, 20] as const;
 export type Candle = {
   time: string;
+  endTime?: string;
   open: number;
   high: number;
   low: number;
@@ -18,6 +19,7 @@ export type MarketSeries = {
   candles: CandlestickData<string>[];
   volume: HistogramData<string>[];
   averages: Record<AveragePeriod, LineData<string>[]>;
+  indexCandles?: Candle[];
 };
 
 function numberOrUndefined(value: unknown) {
@@ -107,8 +109,23 @@ export function aggregateIndex(rows: Candle[], period: MarketPeriod, exhausted: 
     group.low = Math.min(group.low, row.low);
     group.close = row.close;
     group.volume += row.volume;
+    group.endTime = row.time;
   }
   return !exhausted && groups.length > 1 ? groups.slice(1) : groups;
+}
+
+export function indexChange(close: number, previousClose?: number) {
+  return previousClose !== undefined && previousClose > 0 ? (close / previousClose - 1) * 100 : undefined;
+}
+
+export function indexYearBoundaries(rows: readonly Candle[]) {
+  let previousYear: string | undefined;
+  return rows.flatMap(({ time }) => {
+    const year = time.slice(0, 4);
+    const boundary = year !== previousYear && (previousYear !== undefined || time.slice(5, 7) === '01');
+    previousYear = year;
+    return boundary ? [{ time, year }] : [];
+  });
 }
 
 function candlePoints(rows: Candle[]) {
@@ -128,6 +145,7 @@ function movingAverage(rows: Candle[], period: AveragePeriod) {
 
 export function indexSeries(rows: Candle[]): MarketSeries {
   return {
+    indexCandles: rows,
     candles: candlePoints(rows),
     volume: rows.map(({ time, volume, close }, index) => {
       const previous = rows[index - 1]?.close;
