@@ -168,7 +168,7 @@ def _patch_analysis_agents(contents=None, failures=None):
     return patchers
 
 
-def _patch_summary(report_content=SUMMARY_REPORT, report_message=None):
+def _patch_summary(report_content=SUMMARY_REPORT, report_message=None, model_configs=None):
     """
     patch summary_agent 的 ChatOpenAI 与 generate_pdf_background。
     返回 (patchers, llm_calls) -- llm_calls 记录 summary 是否真的调了 LLM。
@@ -186,6 +186,8 @@ def _patch_summary(report_content=SUMMARY_REPORT, report_message=None):
     llm_calls = []
 
     def fake_chat_openai_factory(*args, **kwargs):
+        if model_configs is not None:
+            model_configs.append(kwargs)
         return _make_fake_llm(report_content=report_content, llm_calls=llm_calls, report_message=report_message)
 
     p1 = patch.object(langchain_openai, "ChatOpenAI", new=fake_chat_openai_factory)
@@ -223,6 +225,7 @@ class TestEndToEnd(unittest.TestCase):
 
     def test_full_workflow_produces_report(self):
         """完整 workflow：4 agent 都成功，summary 汇总出 final_report。"""
+        from src.utils.api_settings import ApiSettings, use_api_settings
         from src.utils.workflow_builder import build_workflow
         from src.agents.fundamental_agent import fundamental_agent
         from src.agents.technical_agent import technical_agent
@@ -236,8 +239,11 @@ class TestEndToEnd(unittest.TestCase):
             "src.agents.value_agent": "估值模拟分析：PE 15 倍，低于行业均值。",
             "src.agents.news_agent": "新闻模拟分析：近期利好，机构上调评级。",
         })
+        summary_configs = []
+        analysis_provider = ApiSettings("test-key", "http://localhost:9999", "test-model")
+        summary_provider = ApiSettings("summary-test-key", "https://summary.example/v1", "summary-test-model")
         summary_patchers, llm_calls = _patch_summary(
-            report_content=SUMMARY_REPORT.replace("当前PE为20倍", "peTTM为20倍")
+            report_content=SUMMARY_REPORT.replace("当前PE为20倍", "peTTM为20倍"), model_configs=summary_configs,
         )
         result_keys = []
 
@@ -254,7 +260,8 @@ class TestEndToEnd(unittest.TestCase):
                 result_callback=result_callback,
             )
 
-            final_state = asyncio.run(app.ainvoke(_make_initial_state()))
+            with use_api_settings(analysis_provider, summary_settings=summary_provider, summary_mode="api"):
+                final_state = asyncio.run(app.ainvoke(_make_initial_state()))
         finally:
             for p in summary_patchers:
                 p.stop()
@@ -288,6 +295,9 @@ class TestEndToEnd(unittest.TestCase):
 
         # 3) summary 的 LLM 被真正调用过一次
         self.assertEqual(len(llm_calls), 1, "summary 应恰好调用一次 LLM ainvoke")
+        self.assertEqual([config["model"] for config in summary_configs], [summary_provider.model])
+        self.assertEqual(summary_configs[0]["base_url"], summary_provider.base_url)
+        self.assertEqual(summary_configs[0]["api_key"], summary_provider.api_key)
         self.assertEqual(
             set(result_keys),
             {"fundamental", "technical", "value", "news", "summary"},
@@ -329,6 +339,20 @@ class TestEndToEnd(unittest.TestCase):
                         patcher.stop()
                 self.assertIn("summary_error", result["data"])
                 self.assertIsNone(result["data"].get("pdf_path"))
+
+    def test_summary_skips_the_diagnostic_report_before_an_auto_retry(self):
+        from src.agents.summary_agent import summary_agent
+
+        state = _make_summary_state()
+        state["metadata"]["write_error_report"] = False
+        patchers, _ = _patch_summary(report_content="")
+        try:
+            result = asyncio.run(summary_agent(state))
+        finally:
+            for patcher in patchers:
+                patcher.stop()
+        self.assertIn("summary_error", result["data"])
+        self.assertNotIn("report_path", result["data"])
 
     def test_summary_excludes_stale_text_from_failed_dimensions(self):
         from src.agents.summary_agent import summary_agent

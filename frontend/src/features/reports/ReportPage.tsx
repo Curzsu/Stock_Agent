@@ -74,10 +74,16 @@ function PdfDownload({ id }: { id: string }) {
 function Report({ id }: { id: string }) {
   const report = useQuery(reportQuery(usePrivateSession(), id));
   const analysisPath = `/app/analysis/${encodeURIComponent(id)}`;
+  const navigation = (
+    <nav className={styles.returnLinks} aria-label="报告导航">
+      <Link className={styles.workbenchLink} to={analysisPath}><span aria-hidden="true">←</span>返回研究工作台</Link>
+      <Link to="/">返回首页</Link>
+    </nav>
+  );
   if (report.isPending || report.error || !report.data) {
     return (
       <div className={styles.shell}>
-        <Link to={analysisPath}>返回研究工作台</Link>
+        {navigation}
         {report.error ? (
           <p role="alert">{report.error.message} <button type="button" onClick={() => { void report.refetch(); }}>重新加载报告</button></p>
         ) : <p role="status">正在加载报告…</p>}
@@ -94,7 +100,7 @@ function Report({ id }: { id: string }) {
       .map((agent) => Object.hasOwn(dimensionTitles, agent) ? dimensionTitles[agent as Agent] : agent) : [];
   return (
     <div className={styles.shell}>
-      <Link to={analysisPath}>返回研究工作台</Link>
+      {navigation}
       <article className={styles.report}>
         <header className={styles.header}>
           <div className={styles.identity}>

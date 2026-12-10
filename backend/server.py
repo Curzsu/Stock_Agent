@@ -19,7 +19,7 @@ import tempfile
 from contextlib import asynccontextmanager
 from ipaddress import ip_address
 from datetime import date, datetime, timedelta
-from typing import Annotated, Optional, Dict, Any, Literal
+from typing import Annotated, Optional, Dict, Any, Literal, NamedTuple
 from pathlib import Path
 from stat import S_ISREG
 from uuid import UUID, uuid4
@@ -41,7 +41,11 @@ import baostock as bs
 
 # Import agent system components
 from dotenv import dotenv_values, load_dotenv
-from src.utils.api_settings import API_ENV_KEYS, ApiSettings, current_api_settings, current_summary_mode, use_api_settings
+from src.utils.api_settings import (
+    API_ENV_KEYS, PROFILE_ENV_KEY, PROFILE_IDS, ApiSettings, ProfileId, SummaryProfile, SummaryProfileMode,
+    active_profile, current_api_settings, current_summary_api_settings, current_summary_mode, default_summary_mode,
+    read_summary_profile, summary_profile_env_keys, use_api_settings,
+)
 # Load .env from agents folder
 env_path = Path(__file__).parent.parent / "agents" / ".env"
 load_dotenv(env_path, override=True)
@@ -72,7 +76,7 @@ from src.utils.pdf_styles import extract_report_rating
 
 # Import shared stock info extractor (P2-3: 合并 main.py 与 server.py 两套 extract_stock_info)
 from src.utils.stock_extractor import extract_stock_info, COMPANY_CODE_MAP
-from src.utils.agent_output import require_analysis_text
+from src.utils.agent_output import AGENT_RESULT_KEYS, assess_agent_result
 from backend.market_data import fetch_stock_market
 from backend.accounts import (
     SESSION_ERRORS, ActiveSession, CreateUserRequest, OperatorUser, create_operator_user, disable_operator_user,
@@ -89,16 +93,14 @@ from backend.api_models import (
 from src.tools.mcp_client import close_mcp_client_sessions
 
 # Profile values are literal, including a dollar sign in a provider credential.
-PROFILE_ENV_KEY = "FINEX_API_ACTIVE_PROFILE"
-if os.getenv(PROFILE_ENV_KEY):
+profile_keys = summary_profile_env_keys(active_profile())
+if os.getenv(PROFILE_ENV_KEY) or any(key in os.environ for key in profile_keys):
     settings = dotenv_values(env_path, interpolate=False)
-    os.environ.update({key: settings[key] for key in API_ENV_KEYS if settings.get(key) is not None})
+    keys = (*API_ENV_KEYS, *profile_keys) if os.getenv(PROFILE_ENV_KEY) else profile_keys
+    os.environ.update({key: settings[key] for key in keys if settings.get(key) is not None})
 
-# 整个分析工作流的总超时（秒）。4 个分析 Agent 并行各最多
-# REACT_TIMEOUT_SECONDS(480s)，随后 summary Agent 再最多 480s，
-# 因此整体预算按两阶段上限 + 余量取 1200s，可通过环境变量覆盖。
-# 兜底保证工作流一定在有限时间内结束，避免 session 永久停在
-# "running" 导致前端分析页无限轮询卡死。
+# 四个分析师并行执行，随后运行综合研判。自动重试也计入整个
+# 工作流的总时限。默认 1200 秒，可通过环境变量覆盖。
 WORKFLOW_TIMEOUT_SECONDS = float(os.getenv("WORKFLOW_TIMEOUT_SECONDS", "1200"))
 
 # 工作流启动前 baostock 股票校验的单次超时（秒）。baostock 是远程行情
@@ -185,6 +187,9 @@ async def validate_request_response(request: Request, exc: RequestValidationErro
     if request.url.path == "/api/ops/users" and request.method == "POST":
         return JSONResponse({"detail": "用户名须为 1–64 位字母、数字、点、下划线或连字符，密码须为 12–256 个字符"},
                             status_code=422)
+    if request.url.path.startswith("/api/config"):
+        detail = [{field: error[field] for field in ("type", "loc", "msg")} for error in exc.errors()]
+        return JSONResponse({"detail": detail}, status_code=422)
     return await request_validation_exception_handler(request, exc)
 
 
@@ -203,15 +208,6 @@ async def _shutdown_cleanup_mcp():
 # ============================================================================
 # Data Models
 # ============================================================================
-
-AGENT_RESULT_KEYS = {
-    "fundamental": ("fundamental_analysis", "fundamental_analysis_error"),
-    "technical": ("technical_analysis", "technical_analysis_error"),
-    "value": ("value_analysis", "value_analysis_error"),
-    "news": ("news_analysis", "news_analysis_error"),
-    "summary": ("final_report", "summary_error"),
-}
-
 
 def new_agent_details() -> Dict[str, Dict[str, Any]]:
     """Return isolated, JSON-safe lifecycle state for every analysis agent."""
@@ -262,6 +258,8 @@ def mark_agent_status(session, agent_key: str, status: str) -> None:
         })
         session.progress[agent_key] = "running"
         session.current_task = AGENT_TASK_LABELS[agent_key]
+    elif status == "retrying":
+        session.current_task = f"正在自动重试：{AGENT_TASK_LABELS[agent_key].removeprefix('正在')}"
     elif status == "completed" and detail["status"] != "failed":
         detail["status"] = "completed"
         detail["completed_at"] = detail["completed_at"] or now
@@ -270,8 +268,8 @@ def mark_agent_status(session, agent_key: str, status: str) -> None:
 
 def record_agent_result(session, agent_key: str, result: dict, completed_at=None) -> None:
     """Persist one agent result as soon as the workflow node finishes."""
-    result_key, error_key = AGENT_RESULT_KEYS[agent_key]
-    data = dict((result or {}).get("data", {}))
+    result_key, _ = AGENT_RESULT_KEYS[agent_key]
+    text, error = assess_agent_result(agent_key, (result or {}).get("data"))
     detail = session.agent_details[agent_key]
     finished = completed_at or datetime.now().isoformat()
     detail["completed_at"] = finished
@@ -284,16 +282,10 @@ def record_agent_result(session, agent_key: str, result: dict, completed_at=None
             int((end - start).total_seconds() * 1000),
         )
 
-    error = data.get(error_key)
-    if not error:
-        try:
-            text = require_analysis_text(data.get(result_key))
-        except ValueError as exc:
-            error = str(exc)
     if error:
         detail.update({
             "status": "failed",
-            "error": str(error),
+            "error": error,
             "summary": "",
             "result_available": False,
         })
@@ -477,6 +469,7 @@ class AnalysisStatus(BaseModel):
     initial_data: Dict[str, Any] = Field(default_factory=dict)
     api_profile: Optional[str] = None
     _api_settings: ApiSettings = PrivateAttr(default_factory=current_api_settings)
+    _summary_settings: ApiSettings | None = PrivateAttr(default=None)
     _summary_mode: str = PrivateAttr(default_factory=current_summary_mode)
     _store: TaskStore | None = PrivateAttr(default=None)
     _checkpoint_lock: asyncio.Lock = PrivateAttr(default_factory=asyncio.Lock)
@@ -487,6 +480,14 @@ class ApiConfigRequest(BaseModel):
     api_key: Optional[str] = None
     base_url: Optional[str] = None
     model: Optional[str] = None
+
+
+class ApiSummaryRequest(ApiConfigRequest):
+    mode: SummaryProfileMode
+
+
+class ApiProfileRequest(ApiConfigRequest):
+    summary: ApiSummaryRequest | None = None
 
 
 def require_local_config_access(request: Request) -> None:
@@ -702,7 +703,8 @@ async def run_managed_job(session: AnalysisStatus, operation, *args):
     report = None
     try:
         try:
-            with use_api_settings(session._api_settings, summary_mode=session._summary_mode):
+            with use_api_settings(session._api_settings, summary_settings=session._summary_settings,
+                                  summary_mode=session._summary_mode):
                 await asyncio.wait_for(operation(session.analysis_id, *args),
                                        timeout=WORKFLOW_TIMEOUT_SECONDS + 2 * BAOSTOCK_TIMEOUT_SECONDS)
             if session.status in ACTIVE_STATUSES:
@@ -740,7 +742,8 @@ async def run_managed_job(session: AnalysisStatus, operation, *args):
 def launch_job(session: AnalysisStatus, operation, *args):
     analysis_sessions[session.analysis_id] = session
     if session._store is None:
-        with use_api_settings(session._api_settings, summary_mode=session._summary_mode):
+        with use_api_settings(session._api_settings, summary_settings=session._summary_settings,
+                              summary_mode=session._summary_mode):
             asyncio.create_task(operation(session.analysis_id, *args))
         return
     task = asyncio.create_task(run_managed_job(session, operation, *args))
@@ -1018,12 +1021,13 @@ async def start_analysis(
         query=request.query,
         api_profile=active_profile(),
     )
+    session._summary_settings = current_summary_api_settings()
 
     async def admit():
         if store is not None:
             task_id, created = await task_db_call(
                 store.create, analysis_id, principal.user_id, idempotency_key, request.query, task_snapshot(session),
-                session.api_profile, (*session._api_settings, session._summary_mode),
+                session.api_profile, (*session._api_settings, session._summary_mode), session._summary_settings,
             )
             if not created:
                 return task_id
@@ -1108,8 +1112,9 @@ async def retry_failed_agent(
         else:
             session, settings = await task_db_call(store.retry, principal.user_id, analysis_id, prepare)
             session._store = store
-            secret, url, model, session._summary_mode = settings
+            secret, url, model, session._summary_mode, summary_settings = settings
             session._api_settings = ApiSettings(secret, url, model)
+            session._summary_settings = ApiSettings(*summary_settings) if summary_settings is not None else None
         launch_job(session, retry_agent_and_summary, agent_key)
 
     if store is None:
@@ -1299,20 +1304,32 @@ async def delete_ops_task(analysis_id: str, store: TaskStorage):
     return {"status": "deleted", "analysis_id": analysis_id, "message": "研报已成功删除"}
 
 
-ProfileId = Literal["A", "B", "C", "D", "E"]
-PROFILE_IDS = ("A", "B", "C", "D", "E")
 CONFIG_FIELDS = ApiSettings._fields
 
 
-class ApiProfileView(BaseModel):
+class ModelProfile(NamedTuple):
+    analysis: ApiSettings
+    summary: SummaryProfile
+
+
+class ApiProviderView(BaseModel):
     has_api_key: bool
     masked_api_key: str
     base_url: str
     model: str
 
 
+class ApiSummaryView(ApiProviderView):
+    mode: SummaryProfileMode
+
+
+class ApiProfileView(ApiProviderView):
+    summary: ApiSummaryView
+
+
 class ApiProfilesView(BaseModel):
     active_profile: ProfileId
+    local_summary_enabled: bool
     profiles: dict[ProfileId, ApiProfileView]
 
 
@@ -1333,23 +1350,24 @@ class ApiProfileTest(BaseModel):
     checks: ApiConnectivityChecks
 
 
-def active_profile() -> ProfileId:
-    profile = os.getenv(PROFILE_ENV_KEY, "A")
-    return profile if profile in PROFILE_IDS else "A"
+def profile_env_values(profile: ProfileId, settings: ModelProfile) -> dict[str, str]:
+    prefix = f"FINEX_API_{profile}_"
+    return {
+        **{prefix + field.upper(): value for field, value in zip(CONFIG_FIELDS, settings.analysis)},
+        **dict(zip(summary_profile_env_keys(profile), (settings.summary.mode, *settings.summary.settings))),
+    }
 
 
-def profile_env_values(profile: ProfileId, settings: ApiSettings) -> dict[str, str]:
-    return {f"FINEX_API_{profile}_{field.upper()}": value
-            for field, value in zip(CONFIG_FIELDS, settings)}
-
-
-def read_profiles() -> dict[ProfileId, ApiSettings]:
+def read_profiles() -> dict[ProfileId, ModelProfile]:
     active = active_profile()
     stored = dotenv_values(env_path, interpolate=False)
     return {
-        profile: current_api_settings() if profile == active else ApiSettings(*(
-            stored.get(f"FINEX_API_{profile}_{field.upper()}") or "" for field in CONFIG_FIELDS
-        ))
+        profile: ModelProfile(
+            current_api_settings() if profile == active else ApiSettings(*(
+                stored.get(f"FINEX_API_{profile}_{field.upper()}") or "" for field in CONFIG_FIELDS
+            )),
+            read_summary_profile(profile, os.environ if profile == active else stored),
+        )
         for profile in PROFILE_IDS
     }
 
@@ -1358,15 +1376,23 @@ def config_view(settings: ApiSettings) -> dict[str, str]:
     return {**settings._asdict(), "api_key": mask_api_key(settings.api_key)}
 
 
-def profiles_view(profiles: dict[ProfileId, ApiSettings]) -> dict:
+def provider_view(settings: ApiSettings) -> dict:
+    return {
+        "has_api_key": bool(settings.api_key),
+        "masked_api_key": mask_api_key(settings.api_key),
+        "base_url": settings.base_url,
+        "model": settings.model,
+    }
+
+
+def profiles_view(profiles: dict[ProfileId, ModelProfile]) -> dict:
     return {
         "active_profile": active_profile(),
+        "local_summary_enabled": default_summary_mode() == "local",
         "profiles": {
             profile: {
-                "has_api_key": bool(settings.api_key),
-                "masked_api_key": mask_api_key(settings.api_key),
-                "base_url": settings.base_url,
-                "model": settings.model,
+                **provider_view(settings.analysis),
+                "summary": {"mode": settings.summary.mode, **provider_view(settings.summary.settings)},
             }
             for profile, settings in profiles.items()
         },
@@ -1374,22 +1400,34 @@ def profiles_view(profiles: dict[ProfileId, ApiSettings]) -> dict:
 
 
 def merge_api_config(config: ApiConfigRequest, saved: ApiSettings) -> ApiSettings:
-    updates = config.model_dump(exclude_none=True)
+    updates = config.model_dump(include=set(CONFIG_FIELDS), exclude_none=True)
     if any(char in value for value in updates.values() for char in "\r\n\0"):
         raise HTTPException(status_code=422, detail="API 配置必须是单行文本")
     validate_config_destination(config, saved)
     return saved._replace(**updates)
 
 
-def persist_profiles(profiles: dict[ProfileId, ApiSettings], active: ProfileId) -> None:
-    updates = {PROFILE_ENV_KEY: active, **dict(zip(API_ENV_KEYS, profiles[active]))}
+def merge_profile(config: ApiProfileRequest, saved: ModelProfile) -> ModelProfile:
+    analysis = merge_api_config(config, saved.analysis)
+    if config.summary is None:
+        return saved._replace(analysis=analysis)
+    summary = config.summary
+    if summary.mode != "custom" and (summary.api_key is not None or summary.base_url is not None):
+        raise HTTPException(status_code=422, detail="独立配置模式才能设置综合研判的 API Key 和 Base URL")
+    settings = saved.summary.settings if summary.mode == "inherit" else merge_api_config(summary, saved.summary.settings)
+    return ModelProfile(analysis, SummaryProfile(summary.mode, settings))
+
+
+def persist_profiles(profiles: dict[ProfileId, ModelProfile], active: ProfileId) -> None:
+    active_settings = {PROFILE_ENV_KEY: active, **dict(zip(API_ENV_KEYS, profiles[active].analysis))}
+    updates = dict(active_settings)
     for profile, settings in profiles.items():
         updates.update(profile_env_values(profile, settings))
     try:
         update_env_file(env_path, updates)
     except OSError:
         raise HTTPException(status_code=500, detail="无法保存本地 API 配置") from None
-    os.environ.update({key: updates[key] for key in (*API_ENV_KEYS, PROFILE_ENV_KEY)})
+    os.environ.update({**active_settings, **{key: updates[key] for key in summary_profile_env_keys(active)}})
 
 
 @app.get("/api/config", dependencies=[Depends(require_local_config_access)])
@@ -1404,9 +1442,10 @@ async def update_api_config(config: ApiConfigRequest):
         raise HTTPException(status_code=400, detail="未提供任何要更新的配置项")
     active = active_profile()
     profiles = read_profiles()
-    profiles[active] = merge_api_config(config, profiles[active])
+    analysis = merge_api_config(config, profiles[active].analysis)
+    profiles[active] = profiles[active]._replace(analysis=analysis)
     persist_profiles(profiles, active)
-    return {"status": "ok", "message": "配置已更新", **config_view(profiles[active])}
+    return {"status": "ok", "message": "配置已更新", **config_view(analysis)}
 
 
 @app.get("/api/config/profiles", dependencies=[Depends(require_local_config_access)], response_model=ApiProfilesView)
@@ -1415,12 +1454,16 @@ async def get_api_profiles():
 
 
 @app.put("/api/config/profiles/{profile}", dependencies=[Depends(require_local_config_access)], response_model=ApiProfilesView)
-async def save_api_profile(profile: ProfileId, config: ApiConfigRequest, activate: bool = False):
+async def save_api_profile(profile: ProfileId, config: ApiProfileRequest, activate: bool = False):
     active = profile if activate else active_profile()
     profiles = read_profiles()
-    profiles[profile] = merge_api_config(config, profiles[profile])
-    if profile == active and not all(profiles[profile]):
-        raise HTTPException(status_code=422, detail="启用的配置需要完整的 API Key、Base URL 和 Model")
+    selected = merge_profile(config, profiles[profile])
+    if profile == active:
+        if not all(selected.analysis):
+            raise HTTPException(status_code=422, detail="启用的四维分析配置需要完整的 API Key、Base URL 和 Model")
+        if not all(selected.summary.resolve(selected.analysis)):
+            raise HTTPException(status_code=422, detail="启用的综合研判配置缺少 API Key、Base URL 或 Model")
+    profiles[profile] = selected
     persist_profiles(profiles, active)
     return profiles_view(profiles)
 
@@ -1432,11 +1475,20 @@ async def test_api_config_connectivity(config: Optional[ApiConfigRequest] = None
 
 @app.post("/api/config/profiles/{profile}/test", dependencies=[Depends(require_local_config_access)],
           response_model=ApiProfileTest, response_model_exclude_unset=True)
-async def test_api_profile(profile: ProfileId, config: Optional[ApiConfigRequest] = None):
-    return await test_api_settings(merge_api_config(config or ApiConfigRequest(), read_profiles()[profile]))
+async def test_api_profile(profile: ProfileId, config: ApiProfileRequest | None = None,
+                           role: Literal["analysis", "summary"] = "analysis"):
+    selected = merge_profile(config or ApiProfileRequest(), read_profiles()[profile])
+    if role == "summary":
+        if selected.summary.mode == "inherit" and default_summary_mode() == "local":
+            return {
+                "ok": False, "error": "当前使用本地 FinR1，连接测试适用于 API 模式",
+                "checks": {name: {"status": "skipped", "message": "使用本地模型"} for name in ("chat", "tools")},
+            }
+        return await test_api_settings(selected.summary.resolve(selected.analysis), require_tools=False)
+    return await test_api_settings(selected.analysis)
 
 
-async def test_api_settings(settings: ApiSettings):
+async def test_api_settings(settings: ApiSettings, *, require_tools: bool = True):
     api_key, base_url, model_name = settings
     checks = {"chat": {"status": "skipped", "message": "未执行"}, "tools": {"status": "skipped", "message": "未执行"}}
     if not all([api_key, base_url, model_name]):
@@ -1465,6 +1517,10 @@ async def test_api_settings(settings: ApiSettings):
         checks["chat"] = {"status": "failed", "message": error}
         checks["tools"]["message"] = "对话接口未通过，未检查工具调用"
         return {"ok": False, "error": error, "checks": checks}
+
+    if not require_tools:
+        checks["tools"]["message"] = "综合研判使用对话接口"
+        return {"ok": True, "message": "综合模型连接正常", "checks": checks}
 
     try:
         probe = {"type": "function", "function": {"name": "finex_connectivity_probe", "description": "验证工具调用", "parameters": {"type": "object", "properties": {"value": {"type": "string"}}, "required": ["value"]}}}

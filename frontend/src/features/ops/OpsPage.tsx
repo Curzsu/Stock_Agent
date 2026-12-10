@@ -7,7 +7,10 @@ import styles from './OpsPage.module.css';
 
 type Profiles = components['schemas']['ApiProfilesView'];
 type ProfileId = Profiles['active_profile'];
-type ProfileDraft = Partial<Record<'api_key' | 'base_url' | 'model', string>>;
+type ProviderView = Pick<components['schemas']['ApiProfileView'], 'has_api_key' | 'base_url' | 'model'>;
+type ProviderDraft = Partial<Record<'api_key' | 'base_url' | 'model', string>>;
+type SummaryMode = components['schemas']['ApiSummaryView']['mode'];
+type ProfileDraft = ProviderDraft & { summary?: ProviderDraft & { mode?: SummaryMode } };
 type ConnectivityTest = components['schemas']['ApiProfileTest'];
 type OperatorUser = components['schemas']['OperatorUser'];
 type OperatorTasks = components['schemas']['OperatorTasks'];
@@ -52,35 +55,76 @@ function jsonForm(method: string, body: object) {
   return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
 }
 
-function ProfileForm({ id, saved, draft, onDraftChange, action }: {
+function providerUpdate(draft: ProviderDraft) {
+  return { api_key: draft.api_key?.trim() || undefined, base_url: draft.base_url?.trim(), model: draft.model?.trim() };
+}
+
+function ProviderFields({ saved, draft, modelOnly = false, onEdit }: {
+  saved: ProviderView | undefined;
+  draft: ProviderDraft;
+  modelOnly?: boolean;
+  onEdit: (field: keyof ProviderDraft, value: string) => void;
+}) {
+  return <>
+    {!modelOnly && <>
+      <label>API Key<input name="api_key" type="password" autoComplete="off" value={draft.api_key ?? ''}
+        onChange={(event) => onEdit('api_key', event.target.value)}
+        placeholder={saved?.has_api_key ? '已保存，留空保留原密钥' : '输入 API Key'} /></label>
+      <label>Base URL<input name="base_url" type="url" value={draft.base_url ?? saved?.base_url ?? ''}
+        onChange={(event) => onEdit('base_url', event.target.value)} /></label>
+    </>}
+    <label>Model<input name="model" value={draft.model ?? saved?.model ?? ''}
+      onChange={(event) => onEdit('model', event.target.value)} /></label>
+  </>;
+}
+
+function ProfileForm({ id, saved, draft, localSummaryEnabled, onDraftChange, action }: {
   id: ProfileId;
   saved: Profiles['profiles'][ProfileId];
   draft: ProfileDraft;
+  localSummaryEnabled: boolean;
   onDraftChange: (draft: ProfileDraft) => void;
   action: ReturnType<typeof useAction>;
 }) {
   const client = useQueryClient();
   const [checks, setChecks] = useState<ConnectivityTest['checks']>();
+  const summaryDraft = draft.summary ?? {};
+  const summaryMode = summaryDraft.mode ?? saved?.summary?.mode ?? 'inherit';
+  const url = '/api/config/profiles/' + id;
 
-  function edit(field: keyof ProfileDraft, value: string) {
+  function edit(next: ProfileDraft) {
     setChecks(undefined);
     action.clearFeedback();
-    onDraftChange({ ...draft, [field]: value });
+    onDraftChange(next);
+  }
+
+  function summaryUpdate() {
+    if (!draft.summary) return undefined;
+    if (summaryMode === 'inherit') return { mode: summaryMode };
+    if (summaryMode === 'model') return { mode: summaryMode, model: summaryDraft.model?.trim() };
+    return { mode: summaryMode, ...providerUpdate(summaryDraft) };
+  }
+
+  function testConnection(role: 'analysis' | 'summary') {
+    const body = role === 'analysis'
+      ? providerUpdate(draft)
+      : { ...(summaryMode !== 'custom' ? providerUpdate(draft) : {}), summary: summaryUpdate() };
+    void action.run(async () => {
+      setChecks(undefined);
+      const endpoint = url + '/test' + (role === 'summary' ? '?role=summary' : '');
+      const result = await requestJson<ConnectivityTest>(endpoint, jsonForm('POST', body));
+      setChecks(result.checks);
+      if (!result.ok) throw new Error(result.error ?? '模型连接失败');
+      return result.message ?? '连接正常';
+    });
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const body = { api_key: draft.api_key?.trim() || undefined, base_url: draft.base_url?.trim(), model: draft.model?.trim() };
+    const body = { ...providerUpdate(draft), summary: summaryUpdate() };
     const mode = ((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value;
-    const url = '/api/config/profiles/' + id;
     void action.run(async () => {
       setChecks(undefined);
-      if (mode === 'test') {
-        const result = await requestJson<ConnectivityTest>(url + '/test', jsonForm('POST', body));
-        setChecks(result.checks);
-        if (!result.ok) throw new Error(result.error ?? '模型连接失败');
-        return result.message ?? '连接正常';
-      }
       const profiles = await requestJson<Profiles>(url + (mode === 'activate' ? '?activate=true' : ''), jsonForm('PUT', body));
       client.setQueryData(profileKey, profiles);
       onDraftChange({});
@@ -89,18 +133,29 @@ function ProfileForm({ id, saved, draft, onDraftChange, action }: {
   }
 
   return (
-    <form onSubmit={submit}>
+    <form className={styles.profileForm} onSubmit={submit}>
       <fieldset disabled={action.pending}>
-        <label>API Key<input name="api_key" type="password" autoComplete="off" value={draft.api_key ?? ''}
-          onChange={(event) => edit('api_key', event.target.value)}
-          placeholder={saved?.has_api_key ? '已保存，留空保留原密钥' : '输入 API Key'} /></label>
-        <label>Base URL<input name="base_url" type="url" value={draft.base_url ?? saved?.base_url ?? ''}
-          onChange={(event) => edit('base_url', event.target.value)} /></label>
-        <label>Model<input name="model" value={draft.model ?? saved?.model ?? ''}
-          onChange={(event) => edit('model', event.target.value)} /></label>
+        <fieldset className={styles.modelSection}>
+          <legend>四维分析</legend>
+          <ProviderFields saved={saved} draft={draft} onEdit={(field, value) => edit({ ...draft, [field]: value })} />
+          <div className={styles.actions}><button type="button" onClick={() => testConnection('analysis')}>测试连接</button></div>
+        </fieldset>
+        <fieldset className={styles.modelSection}>
+          <legend>综合研判</legend>
+          <label>用模方式<select value={summaryMode} onChange={(event) => edit({
+            ...draft, summary: { ...summaryDraft, mode: event.target.value as SummaryMode },
+          })}>
+            <option value="inherit">{localSummaryEnabled ? '使用本地 FinR1' : '沿用四维分析配置'}</option>
+            <option value="model">仅更换模型</option>
+            <option value="custom">独立配置</option>
+          </select></label>
+          {summaryMode !== 'inherit' && <ProviderFields saved={saved?.summary} draft={summaryDraft} modelOnly={summaryMode === 'model'}
+            onEdit={(field, value) => edit({ ...draft, summary: { ...summaryDraft, [field]: value } })} />}
+          <div className={styles.actions}><button type="button" disabled={localSummaryEnabled && summaryMode === 'inherit'}
+            onClick={() => testConnection('summary')}>测试综合连接</button></div>
+        </fieldset>
         <div className={styles.actions}>
           <button type="submit" value="save">保存</button>
-          <button type="submit" value="test">测试连接</button>
           <button type="submit" value="activate">保存并启用</button>
         </div>
       </fieldset>
@@ -140,7 +195,7 @@ export function ModelProfiles({ showHeading = true }: { showHeading?: boolean })
           ))}
         </div>
         <p className={styles.configNote}>新分析使用当前启用的配置。</p>
-        <ProfileForm key={id} id={id} saved={data.profiles[id]} draft={drafts[id] ?? {}}
+        <ProfileForm key={id} id={id} saved={data.profiles[id]} draft={drafts[id] ?? {}} localSummaryEnabled={data.local_summary_enabled}
           onDraftChange={(draft) => setDrafts((previous) => ({ ...previous, [id]: draft }))} action={action} />
         {action.feedback}
       </> : <LoadStatus error={profiles.error} reload={() => { void profiles.refetch(); }} />}

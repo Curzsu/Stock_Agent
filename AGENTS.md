@@ -2,13 +2,13 @@
 
 ## Windows 启动流程
 
-1. 在项目根目录确认 `venv\Scripts\python.exe`、项目依赖和 `agents\.env` 已就绪。模型配置按 README 设置，排障时避免输出密钥。FastAPI 同时提供前端页面，无需另起前端服务。
+1. 在项目根目录确认 `venv\Scripts\python.exe`、项目依赖和 `agents\.env` 已就绪。使用本地 Compose 数据库时，先启动 Docker Desktop。模型配置按 README 设置，排障时避免输出密钥。FastAPI 同时提供前端页面，无需另起前端服务。
 2. 在 Windows 宿主机检查 `8100` 端口和 `/api/health`。如果已有 FINEX 在监听且首页可访问，直接复用。若是其他进程占用端口，先确认其归属。
-3. 在项目根目录用现有虚拟环境启动。把虚拟环境的 `Scripts` 加到当前进程的 `PATH`，让后端启动 MCP 时也能找到其中的 `uv`。
+3. 在项目根目录用现有虚拟环境运行本地启动器。它会等待 PostgreSQL 就绪并执行迁移，再启动 FastAPI。把虚拟环境的 `Scripts` 加到当前进程的 `PATH`，让后端启动 MCP 时也能找到其中的 `uv`。
 
    ```powershell
    $env:Path = (Join-Path (Get-Location).Path 'venv\Scripts') + ';' + $env:Path
-   .\venv\Scripts\python.exe -m uvicorn backend.server:app --host 127.0.0.1 --port 8100
+   .\venv\Scripts\python.exe -m scripts.start_local
    ```
 
 4. 后台启动时，将本次的 stdout 和 stderr 分别保存到 `.runtime`，便于跟踪。启动后从宿主机确认首页返回 HTTP 200、健康接口返回 `healthy`。如果需要确认本次新进程启动成功，还要查看本次日志中的 `Uvicorn running on`，并核对端口监听 PID 与 Uvicorn 日志中的服务 PID。

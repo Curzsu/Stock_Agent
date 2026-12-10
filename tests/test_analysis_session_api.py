@@ -353,8 +353,7 @@ class TestAnalysisSessionApi(unittest.TestCase):
         async def analyst(state):
             return {"data": {"fundamental_analysis": "available fragment"}}
 
-        async def failed_summary(state):
-            return {"data": {"summary_error": "model unavailable", "final_report": "error fallback"}}
+        failed_summary = AsyncMock(return_value={"data": {"summary_error": "model unavailable", "final_report": "error fallback"}})
 
         with patch.object(server, "verify_stock_code_exists", return_value=(True, "贵州茅台")), \
              patch.object(server, "fundamental_agent", analyst), \
@@ -365,11 +364,38 @@ class TestAnalysisSessionApi(unittest.TestCase):
             asyncio.run(server.run_analysis_workflow("session1", "600519"))
 
         self.assertEqual(self.session.status, "error")
+        self.assertEqual(failed_summary.await_count, 2)
         self.assertIn("model unavailable", self.session.error)
         self.assertEqual(self.session.agent_details["summary"]["status"], "failed")
         self.assertEqual(self.session.partial_results["fundamental_analysis"], "available fragment")
         self.assertIsNotNone(self.session.end_time)
         self.assertIsNone(self.session.current_task)
+
+    def test_summary_auto_retry_keeps_analyst_fragments_and_running_status(self):
+        terminal = server.AGENT_RESULT_KEYS
+        expected = {terminal[role][0]: role for role in ("fundamental", "technical", "value", "news")}
+        calls = []
+
+        async def summary(state):
+            calls.append(state["data"])
+            if len(calls) == 1:
+                return {"data": {"summary_error": "temporary failure"}}
+            self.assertEqual(self.session.progress["summary"], "running")
+            self.assertIn("自动重试", self.session.current_task)
+            self.assertNotIn("final_report", self.session.partial_results)
+            return {"data": {"final_report": "综合报告"}}
+
+        with patch.object(server, "verify_stock_code_exists", return_value=(True, "贵州茅台")), \
+             patch.object(server, "fundamental_agent", AsyncMock(return_value={"data": {"fundamental_analysis": "fundamental"}})), \
+             patch.object(server, "technical_agent", AsyncMock(return_value={"data": {"technical_analysis": "technical"}})), \
+             patch.object(server, "value_agent", AsyncMock(return_value={"data": {"value_analysis": "value"}})), \
+             patch.object(server, "news_agent", AsyncMock(return_value={"data": {"news_analysis": "news"}})), \
+             patch.object(server, "summary_agent", summary):
+            asyncio.run(server.run_analysis_workflow("session1", "600519"))
+
+        self.assertEqual(self.session.status, "completed")
+        self.assertEqual(self.session.partial_results, {**expected, "final_report": "综合报告"})
+        self.assertEqual(calls[0], calls[1])
 
     def test_summary_failure_during_retry_is_not_completed(self):
         async def recovered_news(state):

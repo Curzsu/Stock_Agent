@@ -184,8 +184,83 @@ class TestPostApiConfig(unittest.TestCase):
             self.assertEqual(self.client.put('/api/config/profiles/A?activate=true', json={'model': 'updated'}).status_code, 200)
             self.assertEqual(os.environ['OPENAI_COMPATIBLE_API_KEY'], a['api_key'])
 
+    def test_each_profile_saves_its_own_summary_configuration(self):
+        with patch.dict(os.environ, {}, clear=True):
+            analysis = {"api_key": "analysis-private-key", "base_url": "https://analysis.example/v1", "model": "flash"}
+            summary = {"mode": "custom", "api_key": "summary-private-key", "base_url": "https://summary.example/v1",
+                       "model": "synthesis"}
+            self.assertEqual(self.client.get("/api/config/profiles").json()["profiles"]["A"]["summary"]["mode"], "inherit")
+            saved = self.client.put("/api/config/profiles/A?activate=true", json={**analysis, "summary": summary})
+            self.assertEqual(saved.status_code, 200)
+            self.assertNotIn(summary["api_key"], saved.text)
+            self.assertEqual(saved.json()["profiles"]["A"]["summary"]["model"], "synthesis")
+
+            other = self.client.put("/api/config/profiles/B?activate=true", json={
+                **analysis, "model": "b-flash", "summary": {"mode": "model", "model": "b-summary"},
+            })
+            self.assertEqual(other.status_code, 200)
+            self.assertEqual(other.json()["profiles"]["B"]["summary"]["model"], "b-summary")
+            self.assertEqual(other.json()["profiles"]["C"]["summary"]["mode"], "inherit")
+            switched = self.client.put("/api/config/profiles/A?activate=true", json={}).json()
+            self.assertEqual(switched["active_profile"], "A")
+            self.assertEqual(switched["profiles"]["A"]["summary"]["model"], "synthesis")
+            self.assertEqual(switched["profiles"]["A"]["model"], "flash")
+
+            old_client = self.client.post("/api/config", json={"model": "updated-analysis"})
+            self.assertEqual(old_client.status_code, 200)
+            self.assertEqual(self.client.get("/api/config/profiles").json()["profiles"]["A"]["summary"]["model"], "synthesis")
+
+    def test_summary_probe_uses_selected_provider_and_chat_only(self):
+        with patch.dict(os.environ, {}, clear=True):
+            analysis = {"api_key": "analysis-private-key", "base_url": "https://analysis.example/v1", "model": "flash"}
+            summary = {"mode": "custom", "api_key": "summary-private-key", "base_url": "https://summary.example/v1",
+                       "model": "synthesis"}
+            path = "/api/config/profiles/A"
+            self.assertEqual(self.client.put(path, json={**analysis, "summary": summary}).status_code, 200)
+            with patch.object(self.server, "ChatOpenAI") as llm:
+                llm.return_value.ainvoke = AsyncMock(return_value=MagicMock(content="ok"))
+                checked = self.client.post(path + "/test?role=summary", json={}).json()
+                self.assertTrue(checked["ok"])
+                self.assertEqual(checked["checks"]["tools"]["status"], "skipped")
+                self.assertEqual(llm.call_args.kwargs["api_key"], summary["api_key"])
+                self.assertEqual(llm.call_args.kwargs["model"], "synthesis")
+                llm.return_value.bind_tools.assert_not_called()
+
+                # Neither save nor preview can take a saved summary key to a new host.
+                update = {"summary": {"mode": "custom", "base_url": "https://different.example/v1"}}
+                self.assertEqual(self.client.put(path, json=update).status_code, 422)
+                self.assertEqual(self.client.post(path + "/test?role=summary", json=update).status_code, 422)
+                self.assertEqual(llm.call_count, 1)
+
+                preview = {"summary": {"mode": "model", "model": "same-provider-summary"}}
+                self.assertTrue(self.client.post(path + "/test?role=summary", json=preview).json()["ok"])
+                self.assertEqual(llm.call_args.kwargs["api_key"], analysis["api_key"])
+                self.assertEqual(llm.call_args.kwargs["base_url"], analysis["base_url"])
+                self.assertEqual(llm.call_args.kwargs["model"], "same-provider-summary")
+
+            reset = self.client.put(path, json={"summary": {"mode": "inherit"}})
+            self.assertEqual(reset.json()["profiles"]["A"]["summary"]["mode"], "inherit")
+
+    def test_cannot_activate_an_incomplete_summary_provider(self):
+        with patch.dict(os.environ, {}, clear=True):
+            payload = {"api_key": "analysis-private-key", "base_url": "https://analysis.example/v1", "model": "flash",
+                       "summary": {"mode": "custom", "model": "synthesis"}}
+            self.assertEqual(self.client.put("/api/config/profiles/B", json=payload).status_code, 200)
+            self.assertEqual(self.client.put("/api/config/profiles/B?activate=true", json={}).status_code, 422)
+            self.assertEqual(self.client.get("/api/config/profiles").json()["active_profile"], "A")
+
+    def test_legacy_local_summary_does_not_probe_a_remote_provider(self):
+        settings = {"USE_LOCAL_MODEL": "local", "OPENAI_COMPATIBLE_API_KEY": "fixture-key",
+                    "OPENAI_COMPATIBLE_BASE_URL": "https://analysis.example/v1", "OPENAI_COMPATIBLE_MODEL": "flash"}
+        with patch.dict(os.environ, settings, clear=True), patch.object(self.server, "ChatOpenAI") as llm:
+            self.assertTrue(self.client.get("/api/config/profiles").json()["local_summary_enabled"])
+            result = self.client.post("/api/config/profiles/A/test?role=summary", json={}).json()
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["checks"]["chat"]["status"], "skipped")
+            llm.assert_not_called()
+
     def test_running_analysis_keeps_original_provider_when_profile_changes(self):
-        from src.utils.api_settings import current_api_settings
+        from src.utils.api_settings import current_api_settings, current_summary_api_settings
 
         principal = self.server.ActiveSession(uuid4(), "fixture", "offline-session", datetime.now(timezone.utc))
 
@@ -196,27 +271,34 @@ class TestPostApiConfig(unittest.TestCase):
             seen = {}
 
             async def analyze(analysis_id, query):
-                snapshot = current_api_settings()
+                snapshot = (current_api_settings().model, current_summary_api_settings().model)
                 if query == "600900":
                     entered.set()
                     await switched.wait()
-                seen[query] = (snapshot.model, current_api_settings().model)
+                seen[query] = (snapshot, (current_api_settings().model, current_summary_api_settings().model))
                 if len(seen) == 2:
                     done.set()
 
-            a = self.server.ApiConfigRequest(
-                api_key="a-key", base_url="https://a.example/v1", model="a-model")
-            b = self.server.ApiConfigRequest(
+            a = self.server.ApiProfileRequest(
+                api_key="a-key", base_url="https://a.example/v1", model="a-model",
+                summary={"mode": "model", "model": "a-summary"})
+            b = self.server.ApiProfileRequest(
                 api_key="b-key", base_url="https://b.example/v1", model="b-model")
             with patch.object(self.server, "run_analysis_workflow", side_effect=analyze):
                 await self.server.save_api_profile("A", a, activate=True)
+                # A running process uses one active snapshot even if a file editor replaces the config.
+                with open(self._tmp_env, "w", encoding="utf-8") as stream:
+                    stream.write("# external edit\n")
                 await self.server.start_analysis(self.server.AnalyzeRequest(query="600900"), principal)
                 await asyncio.wait_for(entered.wait(), timeout=2)
                 await self.server.save_api_profile("B", b, activate=True)
                 await self.server.start_analysis(self.server.AnalyzeRequest(query="600900 B"), principal)
                 switched.set()
                 await asyncio.wait_for(done.wait(), timeout=2)
-            self.assertEqual(seen, {"600900": ("a-model", "a-model"), "600900 B": ("b-model", "b-model")})
+            self.assertEqual(seen, {
+                "600900": (("a-model", "a-summary"), ("a-model", "a-summary")),
+                "600900 B": (("b-model", "b-model"), ("b-model", "b-model")),
+            })
             self.assertEqual([session.api_profile for session in self.server.analysis_sessions.values()], ["A", "B"])
 
         with patch.dict(os.environ), patch.object(self.server, "analysis_sessions", {}):
@@ -354,6 +436,18 @@ class TestTestApiConfigConnectivity(unittest.TestCase):
 
 
 class TestConfigAccess(unittest.TestCase):
+    def test_invalid_summary_payload_does_not_echo_provider_keys(self):
+        from backend import server
+        from fastapi.testclient import TestClient
+
+        client = TestClient(server.app, base_url="http://localhost", client=("127.0.0.1", 50000))
+        private_key = "summary-validation-private-key"
+        for method, path in [("PUT", "/api/config/profiles/A"), ("POST", "/api/config/profiles/A/test?role=summary")]:
+            with self.subTest(path=path):
+                response = client.request(method, path, json={"summary": {"api_key": private_key}})
+                self.assertEqual(response.status_code, 422)
+                self.assertNotIn(private_key, response.text)
+
     def test_config_routes_reject_remote_clients_and_foreign_origins(self):
         from backend import server
         from fastapi.testclient import TestClient

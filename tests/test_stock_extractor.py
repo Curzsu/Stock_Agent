@@ -34,6 +34,22 @@ class TestExtractStockInfo(unittest.TestCase):
         self.assertEqual(name, "比亚迪")
         self.assertEqual(code, "002594")
 
+    def test_company_names_keep_de_as_part_of_the_name(self):
+        from src.utils.stock_extractor import extract_stock_info
+
+        for query in ("美的集团", "美的集团（000333）", "帮我分析一下美的集团", "分析美的集团的股票"):
+            with self.subTest(query=query):
+                self.assertEqual(extract_stock_info(query), ("美的集团", "000333"))
+
+        self.assertEqual(extract_stock_info("美的股票"), ("美的", "000333"))
+        self.assertEqual(extract_stock_info("示例的科技"), ("示例的科技", None))
+
+    def test_stock_phrase_removes_de_between_company_and_stock(self):
+        from src.utils.stock_extractor import extract_stock_info
+
+        self.assertEqual(extract_stock_info("招商银行的股票"), ("招商银行", "600036"))
+        self.assertEqual(extract_stock_info("分析 招商银行 的股票"), ("招商银行", "600036"))
+
     def test_company_name_with_stock_keyword(self):
         """比亚迪这只股票 -> name=比亚迪"""
         from src.utils.stock_extractor import extract_stock_info

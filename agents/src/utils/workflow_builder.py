@@ -20,6 +20,7 @@ from typing import Awaitable, Callable, Optional
 
 from langgraph.graph import StateGraph, END
 
+from src.utils.agent_output import AGENT_RESULT_KEYS, assess_agent_result
 from src.utils.state_definition import AgentState
 from src.utils.observability import invoke_agent
 
@@ -42,8 +43,9 @@ def build_workflow(
         progress_callback: 可选的异步进度回调，签名
             async def cb(agent_key: str, status: str) -> None。
             agent_key ∈ {"fundamental","technical","value","news","summary"}，
-            status ∈ {"running","completed"}。
+            status ∈ {"running","retrying","completed","failed"}。
             传 None 时仅保留可选的 LangSmith 业务追踪。
+        result_callback: 每个节点只提交一次最终结果，首次失败时先自动补试一次。
 
     Returns:
         编译后的 LangGraph，可直接 await app.ainvoke(initial_state)。
@@ -84,13 +86,42 @@ def build_workflow(
 def _wrap(agent, agent_key, progress_callback, result_callback):
     """统一 agent 追踪及可选的进度、结果回调。"""
     async def wrapped(state):
+        result_key, error_key = AGENT_RESULT_KEYS[agent_key]
         if progress_callback is not None:
             await progress_callback(agent_key, "running")
-        result = await invoke_agent(agent, state, agent_key)
+
+        for attempt in (1, 2):
+            attempt_state = {
+                **state,
+                "data": dict(state.get("data", {})),
+                "messages": list(state.get("messages", ())),
+                "metadata": dict(state.get("metadata", {})),
+            }
+            if agent_key == "summary" and attempt == 1:
+                attempt_state["metadata"]["write_error_report"] = False
+            try:
+                result = await invoke_agent(agent, attempt_state, agent_key)
+            except Exception as exc:
+                result = {"data": {error_key: str(exc) or type(exc).__name__}}
+
+            result = result if isinstance(result, dict) else {}
+            data = result.get("data")
+            _, error = assess_agent_result(agent_key, data)
+            if error is None:
+                break
+            if attempt == 1 and progress_callback is not None:
+                await progress_callback(agent_key, "retrying")
+
+        if error is not None:
+            failed_data = dict(data) if isinstance(data, dict) else {}
+            if agent_key != "summary":
+                failed_data.pop(result_key, None)
+            result = {**result, "data": {**failed_data, error_key: error}}
+
         if result_callback is not None:
             await result_callback(agent_key, result)
         if progress_callback is not None:
-            await progress_callback(agent_key, "completed")
+            await progress_callback(agent_key, "failed" if error is not None else "completed")
         return result
 
     return wrapped

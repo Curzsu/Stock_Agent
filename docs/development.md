@@ -4,11 +4,11 @@
 
 ## 本机备份与恢复
 
-按 README 通过 Docker Compose 启动 PostgreSQL。等待数据库就绪，设置 `DATABASE_URL`，从项目根目录运行 `python -m backend.accounts migrate`，再用虚拟环境启动 FastAPI。更新 React 后运行 `npm run build --prefix frontend`，工作台入口为 `http://127.0.0.1:8100/react-preview/`。[启动流程](../README.md#3-启动并发起研究)
+用虚拟环境运行 `python -m scripts.start_local`，启动器会启动 PostgreSQL、执行迁移并启动 FastAPI。更新 React 后运行 `npm run build --prefix frontend`，工作台入口为 `http://127.0.0.1:8100/react-preview/`。[启动流程](../README.md#3-启动并发起研究)
 
 备份时先停止 FastAPI，确保任务和 PDF 文件在备份期间保持静止。保留 PostgreSQL 命名卷，并同时归档数据库和整个报告目录。默认目录为 `agents/reports/workbench`，如果设置了 `FINEX_REPORT_DIR`，使用该值。保管生成模型配置时使用的 `FINEX_MODEL_CONFIG_KEY`，与归档分开存放。
 
-在已设置 Compose 环境变量的 PowerShell 中执行。示例使用默认数据库名和角色 `finex`。若报告目录配置在 `agents/.env`，将 `$reportRoot` 替换为该目录。
+在项目根目录的 PowerShell 中执行。Compose 会读取项目根目录的 `.env`。示例使用默认数据库名和角色 `finex`。若报告目录配置在 `agents/.env`，将 `$reportRoot` 替换为该目录。
 
 ```powershell
 New-Item -ItemType Directory -Path '.runtime' -Force | Out-Null

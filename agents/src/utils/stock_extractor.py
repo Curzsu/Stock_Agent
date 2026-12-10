@@ -14,6 +14,8 @@ import re
 COMPANY_CODE_MAP = {
     # A股知名公司
     "比亚迪": "002594",
+    "美的集团": "000333",
+    "美的": "000333",
     "茅台": "600519",
     "贵州茅台": "600519",
     "宁德时代": "300750",
@@ -227,8 +229,8 @@ def extract_stock_info(query: str) -> tuple:
         (r'分析\s*([^（(]+?)\s*[（(](\d{5,6})[)）]', 1, 2),
         (r'([^（(]+?)\s*[（(](\d{5,6})[)）]', 1, 2),
         (r'(\d{5,6})', None, 1),  # Just stock code
+        (r'([^0-9（）()\s]+)\s*(?:的|这只|这个)?\s*(?P<stock_suffix>股票)', 1, None),
         (r'分析\s*([^0-9（）()\s]+)', 1, None),  # Company name after "分析"
-        (r'([^0-9（）()\s]+)\s*(?:这只|这个)?\s*股票', 1, None),  # Company before "股票"
         (r'^([^\d\s（）()]+)$', 1, None),  # Just company name (e.g., "比亚迪")
     ]
 
@@ -244,9 +246,12 @@ def extract_stock_info(query: str) -> tuple:
 
     # Clean company name
     if company_name:
-        stop_words = ['的', '这个', '这只', '一下', '看看', '了解', '分析', '帮我', '我想', '给我', '怎么样', '如何']
+        stop_words = ['这个', '这只', '一下', '看看', '了解', '分析', '帮我', '我想', '给我', '怎么样', '如何']
         for word in stop_words:
             company_name = company_name.replace(word, '').strip()
+        # Preserve 的 inside the name and in aliases such as 美的.
+        if match.groupdict().get("stock_suffix") and company_name not in COMPANY_CODE_MAP:
+            company_name = company_name.removesuffix("的")
         if len(company_name) < 2:
             company_name = None
 

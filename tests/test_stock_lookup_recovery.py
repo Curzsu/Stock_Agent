@@ -180,6 +180,22 @@ class TestConnectionRecovery(unittest.TestCase):
 
 
 class TestStockLookup(unittest.TestCase):
+    def test_workflow_uses_the_full_midea_name_and_stock_code(self):
+        session = server.AnalysisStatus(analysis_id="midea", status="pending", progress={})
+        rows = [["sz.000333", "美的集团"]]
+        with patch.dict(server.analysis_sessions, {"midea": session}), \
+             patch.object(server, "safe_query", side_effect=lambda fn: fn()), \
+             patch.object(server.bs, "query_stock_basic", return_value=result(rows)) as query, \
+             patch.object(server, "build_workflow"), \
+             patch.object(server, "invoke_workflow", return_value=None) as invoke:
+            asyncio.run(server.run_analysis_workflow("midea", "美的集团"))
+
+        self.assertEqual(session.company_name, "美的集团")
+        query.assert_called_once_with(code="sz.000333")
+        invoke.assert_awaited_once()
+        self.assertEqual(session.initial_data["company_name"], "美的集团")
+        self.assertEqual(session.initial_data["stock_code"], "sz.000333")
+
     def test_name_lookup_filters_on_server_and_keeps_exact_match(self):
         rows = [["sh.600901", "长江电力测试"], ["sh.600900", "长江电力"]]
         with patch.object(server, "safe_query", side_effect=lambda fn: fn()), \

@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import threading
 import time
@@ -19,7 +20,9 @@ from psycopg.conninfo import make_conninfo
 
 from backend import server
 from backend.accounts import create_user, migrate
+from backend.model_versions import read_version
 from backend.tasks import TaskStore
+from src.utils.api_settings import current_summary_api_settings
 
 
 ORIGIN = "http://localhost"
@@ -157,7 +160,14 @@ class TestTaskPersistenceApi(unittest.TestCase):
             self.write_report(task, "first")
 
         old_key = "previous-provider-key"
-        with patch.dict(os.environ, {"OPENAI_COMPATIBLE_API_KEY": old_key, "OPENAI_COMPATIBLE_MODEL": "model-original"}), \
+        summary_key = "previous-summary-provider-key"
+        settings = {
+            "OPENAI_COMPATIBLE_API_KEY": old_key, "OPENAI_COMPATIBLE_MODEL": "model-original",
+            "FINEX_API_ACTIVE_PROFILE": "A", "FINEX_API_A_SUMMARY_MODE": "custom",
+            "FINEX_API_A_SUMMARY_API_KEY": summary_key, "FINEX_API_A_SUMMARY_BASE_URL": "https://summary.example/v1",
+            "FINEX_API_A_SUMMARY_MODEL": "summary-original",
+        }
+        with patch.dict(os.environ, settings), \
                 patch.object(server, "run_analysis_workflow", AsyncMock(side_effect=complete)), \
                 TestClient(server.app, base_url=ORIGIN, client=("127.0.0.1", 50000)) as manager:
             alice = self.browser("alice", manager)
@@ -177,16 +187,21 @@ class TestTaskPersistenceApi(unittest.TestCase):
             ).fetchone()
             self.assertNotIn(old_key.encode(), ciphertext)
             self.assertNotIn(old_key, str(snapshot))
+            self.assertNotIn(summary_key.encode(), ciphertext)
+            self.assertNotIn(summary_key, str(snapshot))
 
         async def retry(task_id, agent):
             self.assertEqual(server.current_api_settings().api_key, old_key)
             self.assertEqual(server.current_api_settings().model, "model-original")
+            self.assertEqual(current_summary_api_settings(),
+                             (summary_key, "https://summary.example/v1", "summary-original"))
             self.assertEqual(server.current_summary_mode(), "api")
             self.assertEqual(agent, "news")
             self.write_report(server.analysis_sessions[task_id], "second")
 
         with patch.dict(os.environ, {"OPENAI_COMPATIBLE_API_KEY": "different-key", "OPENAI_COMPATIBLE_MODEL": "new-model",
-                                     "USE_LOCAL_MODEL": "local"}), \
+                                     "FINEX_API_ACTIVE_PROFILE": "B", "FINEX_API_B_SUMMARY_MODE": "model",
+                                     "FINEX_API_B_SUMMARY_MODEL": "new-summary-model", "USE_LOCAL_MODEL": "local"}), \
                 patch.object(server, "retry_agent_and_summary", AsyncMock(side_effect=retry)) as retried, \
                 TestClient(server.app, base_url=ORIGIN, client=("127.0.0.1", 50000)) as manager:
             alice = self.browser("alice", manager)
@@ -218,6 +233,16 @@ class TestTaskPersistenceApi(unittest.TestCase):
             self.assertFalse((Path(self.report_dir) / report_id).exists())
             self.assertEqual(alice.get(f"/api/result/{report_id}").status_code, 404)
             self.assertEqual(self.submit(alice, "report-a").status_code, 409)
+
+    def test_preexisting_model_versions_still_read_with_inherited_summary(self):
+        key = os.environ["FINEX_MODEL_CONFIG_KEY"]
+        version_id = uuid4()
+        legacy = ("A", "legacy-key", "https://analysis.example/v1", "legacy-model", "api")
+        encrypted = Fernet(key).encrypt(json.dumps(legacy).encode())
+        with psycopg.connect(self.database_url, row_factory=psycopg.rows.dict_row) as conn:
+            conn.execute("INSERT INTO model_config_versions (id, profile, fingerprint, ciphertext) VALUES (%s, %s, %s, %s)",
+                         (version_id, "A", version_id.hex, encrypted))
+            self.assertEqual(read_version(conn, key, version_id), (*legacy[1:], None))
 
     def write_report(self, task, text):
         root = Path(server.report_metadata_for(task)["report_dir"])

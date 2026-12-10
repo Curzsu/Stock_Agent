@@ -140,7 +140,7 @@ class TaskStore:
         if capacity["total"] >= self.global_limit:
             raise HTTPException(429, "研究服务繁忙，请稍后重试", headers={"Retry-After": "2"})
 
-    def create(self, task_id, owner_id, key, query, snapshot, profile, settings):
+    def create(self, task_id, owner_id, key, query, snapshot, profile, settings, summary_settings=None):
         with self.transaction() as conn:
             self._admission_lock(conn)
             if key is not None:
@@ -153,7 +153,7 @@ class TaskStore:
                         raise HTTPException(409, "该提交标识已使用，请发起新的研究")
                     return prior["id"], False
             self._check_capacity(conn, owner_id)
-            version_id = save_version(conn, self.config_key, profile, settings)
+            version_id = save_version(conn, self.config_key, profile, settings, summary_settings)
             conn.execute(
                 """INSERT INTO analysis_tasks (id, owner_id, idempotency_key, query, status, snapshot, config_version_id)
                    VALUES (%s, %s, %s, %s, 'pending', %s, %s)""",

@@ -15,7 +15,7 @@
 
 - **多维度研究**：四路分析并行运行，汇总依据、分歧与风险；数据来自 MCP 行情、财务及新闻工具。
 - **行情查看**：展示上证指数日终行情及交易日期，研究页查看个股历史 K 线。
-- **进度与重试**：查看各角色状态与已完成结果，失败后可重试单项分析或综合研判；支持删除历史任务及对应报告文件。
+- **进度与重试**：四维分析和综合研判各自在初次运行失败时自动补试一次。到达任务总时限时结束运行。自动重试后仍失败，可手动重试单项分析或综合研判。支持删除历史任务及对应报告文件。
 - **报告阅读与导出**：在线查看、导出 Markdown，或生成含独立摘要、目录和中文排版的 PDF。
 - **结果校验与恢复**：缺失维度明确标注；截断或取数预算耗尽时，尝试用已取得的有效资料完成一次精简收尾。四路分析均无有效结果时停止汇总。
 - **取数复用**：同一次研究中复用成功结果，相同参数的并发请求共用一次取数；按角色限制工具范围和新增请求次数。
@@ -90,24 +90,20 @@ USE_LOCAL_MODEL=api
 
 ### 3. 启动并发起研究
 
-本机用 Docker Compose 运行 PostgreSQL，FastAPI 通过宿主机的 Python 虚拟环境运行。打开 Docker Desktop，在项目根目录的 PowerShell 里执行以下命令。首次启动时输入自选的数据库密码，之后沿用该密码。数据库默认监听 `127.0.0.1:5432`，数据保存在 Compose 命名卷中。
+本机用 Docker Compose 运行 PostgreSQL，FastAPI 通过宿主机的 Python 虚拟环境运行。先启动 Docker Desktop 或 Docker Engine，再从项目根目录运行本地启动器。启动器会启动或复用 PostgreSQL，等待数据库就绪并执行迁移，然后启动 FastAPI。
 
 ```powershell
-$dbSecret = Read-Host 'PostgreSQL 密码' -AsSecureString
-$env:POSTGRES_PASSWORD = [System.Net.NetworkCredential]::new('', $dbSecret).Password
-$dbPasswordForUrl = [uri]::EscapeDataString($env:POSTGRES_PASSWORD)
-$env:DATABASE_URL = "postgresql://finex:${dbPasswordForUrl}@127.0.0.1:5432/finex"
-docker compose up -d --wait
-python -m backend.accounts migrate
-python -m backend.accounts create-user alice
-if (-not (Select-String -LiteralPath 'agents/.env' -Pattern '^\s*FINEX_MODEL_CONFIG_KEY\s*=' -Quiet)) {
-    $modelConfigKey = python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-    Add-Content -LiteralPath 'agents/.env' -Value "`nFINEX_MODEL_CONFIG_KEY=$modelConfigKey" -Encoding UTF8
-}
-python -m uvicorn backend.server:app --host 127.0.0.1 --port 8100
+$env:Path = (Join-Path (Get-Location).Path 'venv\Scripts') + ';' + $env:Path
+.\venv\Scripts\python.exe -m scripts.start_local
 ```
 
-若 `5432` 已被占用，设置 `POSTGRES_PORT` 并同步修改 `DATABASE_URL` 的端口。`create-user` 会提示设置试用账号的密码，每个账号创建一次即可。已完成数据库准备的终端也可以运行 [Windows 启动脚本](scripts/start_server.bat) 或 [Linux/macOS 启动脚本](scripts/start_server.sh)。
+也可运行 [Windows 启动脚本](scripts/start_server.bat) 或 [Linux/macOS 启动脚本](scripts/start_server.sh)。新安装会生成 PostgreSQL 密码并保存在项目根目录的 `.env`，后续启动沿用。数据库默认监听 `127.0.0.1:5432`，数据保存在 Compose 命名卷中。若首次启动需要使用其他端口，可预先在根目录 `.env` 中设置 `POSTGRES_PORT` 和 `POSTGRES_PASSWORD`。从旧版接入已有 Compose 数据卷时，填写原有 `POSTGRES_PASSWORD`，并沿用自定义的 `COMPOSE_PROJECT_NAME`。已配置 `DATABASE_URL` 的环境会直接连接指定数据库并执行迁移。请保管本地 `.env` 中的凭据。
+
+首次使用时，在[本机运维页](http://127.0.0.1:8100/ops)创建登录账号。已有账号可继续使用。首次运行研究前，在 `agents/.env` 中设置 `FINEX_MODEL_CONFIG_KEY`。可用虚拟环境中的 Python 生成该密钥，已有密钥应继续使用。
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
 
 首次使用 React 工作台或更新前端代码后，在仓库根目录运行 `npm ci --prefix frontend` 和 `npm run build --prefix frontend`。打开 [FINEX 工作台](http://127.0.0.1:8100/) 并用试用账号登录。直接打开个人历史、任务或报告链接时，登录后会回到原页面。
 
@@ -115,7 +111,7 @@ python -m uvicorn backend.server:app --host 127.0.0.1 --port 8100
 
 运维页以本机回环连接为访问凭据。可以创建或停用试用账号、查看各账号的任务，并删除已结束的任务及报告。停用账号会撤销该账号的全部会话。[本机运维页](http://127.0.0.1:8100/ops)
 
-在运维页的 A–E 页签可测试连接、保存 API Key、Base URL 和 Model。旧首页的「配置 API Key」入口仍可使用。已有配置默认归入 A。新研究使用当前启用的配置，重试读取任务启动时的加密配置版本。请保留 `FINEX_MODEL_CONFIG_KEY`，与数据库备份分开保管。可用 `python -m backend.accounts list-model-versions` 列出版本，用 `python -m backend.accounts revoke-model-version <版本ID>` 撤销指定版本。
+运维页的 A–E 各是一套研究配置。每一档都可设置「四维分析」和「综合研判」并分别测试 API 连接。「四维分析」需要支持工具调用。「综合研判」默认沿用本档四维配置，也可以只换模型，或单独设置 API Key、Base URL 和 Model。已有档位的四维配置会直接保留。已设置 `USE_LOCAL_MODEL=local` 的环境默认继续使用本地 FinR1，也可以为指定档位选择 API 综合模型。「模型 API 配置」弹窗也可编辑。新任务保存当前档位的两套模型配置，重试使用任务创建时的加密版本。请保留 `FINEX_MODEL_CONFIG_KEY`，与数据库备份分开保管。在已设置 `DATABASE_URL` 的终端，可用 `python -m backend.accounts list-model-versions` 列出版本，用 `python -m backend.accounts revoke-model-version <版本ID>` 撤销指定版本。
 
 页面中的 API 配置仅允许通过本机 `localhost`、`127.0.0.1` 或 `[::1]` 修改。更换 Base URL 时需重新填写对应密钥。五套配置及启用状态保存在本机 `agents/.env` 中，请勿提交该文件。
 

@@ -4,6 +4,14 @@ from typing import Any
 
 from langchain_core.messages import AIMessage
 
+AGENT_RESULT_KEYS = {
+    "fundamental": ("fundamental_analysis", "fundamental_analysis_error"),
+    "technical": ("technical_analysis", "technical_analysis_error"),
+    "value": ("value_analysis", "value_analysis_error"),
+    "news": ("news_analysis", "news_analysis_error"),
+    "summary": ("final_report", "summary_error"),
+}
+
 
 def require_analysis_text(content: Any) -> str:
     """Normalize text blocks, rejecting absent text and known fallback markers."""
@@ -22,6 +30,17 @@ def require_analysis_text(content: Any) -> str:
     if text.casefold() in {"no analysis generated.", "not available"}:
         raise ValueError("模型仅返回占位内容，请重试")
     return text
+
+
+def assess_agent_result(agent_key: str, data: Any) -> tuple[str | None, str | None]:
+    result_key, error_key = AGENT_RESULT_KEYS[agent_key]
+    data = data if isinstance(data, dict) else {}
+    if data.get(error_key):
+        return None, str(data[error_key])
+    try:
+        return require_analysis_text(data.get(result_key)), None
+    except ValueError as exc:
+        return None, str(exc)
 
 
 def extract_analysis_text(response: Any) -> str:
