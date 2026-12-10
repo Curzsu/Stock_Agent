@@ -42,6 +42,8 @@ jobs:
 
       - name: Test offline browser workflow
         id: playwright
+        env:
+          FINEX_USE_PREBUILT_FRONTEND: '1'
         run: npm run test:browser --prefix frontend -- --workers=1 --trace retain-on-failure
 
       - name: Upload failed Playwright traces
