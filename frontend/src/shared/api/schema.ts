@@ -720,6 +720,16 @@ export interface components {
             /** Detail */
             detail: string;
         };
+        /** ApiProfileRequest */
+        ApiProfileRequest: {
+            /** Api Key */
+            api_key?: string | null;
+            /** Base Url */
+            base_url?: string | null;
+            /** Model */
+            model?: string | null;
+            summary?: components["schemas"]["ApiSummaryRequest"] | null;
+        };
         /** ApiProfileTest */
         ApiProfileTest: {
             /** Ok */
@@ -740,6 +750,7 @@ export interface components {
             base_url: string;
             /** Model */
             model: string;
+            summary: components["schemas"]["ApiSummaryView"];
         };
         /** ApiProfilesView */
         ApiProfilesView: {
@@ -748,10 +759,42 @@ export interface components {
              * @enum {string}
              */
             active_profile: "A" | "B" | "C" | "D" | "E";
+            /** Local Summary Enabled */
+            local_summary_enabled: boolean;
             /** Profiles */
             profiles: {
                 [key: string]: components["schemas"]["ApiProfileView"];
             };
+        };
+        /** ApiSummaryRequest */
+        ApiSummaryRequest: {
+            /** Api Key */
+            api_key?: string | null;
+            /** Base Url */
+            base_url?: string | null;
+            /** Model */
+            model?: string | null;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "inherit" | "model" | "custom";
+        };
+        /** ApiSummaryView */
+        ApiSummaryView: {
+            /** Has Api Key */
+            has_api_key: boolean;
+            /** Masked Api Key */
+            masked_api_key: string;
+            /** Base Url */
+            base_url: string;
+            /** Model */
+            model: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "inherit" | "model" | "custom";
         };
         /** ChangePasswordRequest */
         ChangePasswordRequest: {
@@ -2394,7 +2437,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ApiConfigRequest"];
+                "application/json": components["schemas"]["ApiProfileRequest"];
             };
         };
         responses: {
@@ -2453,7 +2496,9 @@ export interface operations {
     };
     test_api_profile_api_config_profiles__profile__test_post: {
         parameters: {
-            query?: never;
+            query?: {
+                role?: "analysis" | "summary";
+            };
             header?: never;
             path: {
                 profile: "A" | "B" | "C" | "D" | "E";
@@ -2462,7 +2507,7 @@ export interface operations {
         };
         requestBody?: {
             content: {
-                "application/json": components["schemas"]["ApiConfigRequest"] | null;
+                "application/json": components["schemas"]["ApiProfileRequest"] | null;
             };
         };
         responses: {

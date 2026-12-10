@@ -110,6 +110,9 @@ test('opens a degraded report from history and downloads the PDF after it become
   await page.getByRole('link', { name: /贵州茅台/ }).click();
   await expect(page).toHaveURL(/\/app\/analysis\/report-1\/report$/);
   await expect(page.getByRole('heading', { name: '贵州茅台 分析报告' })).toBeVisible();
+  const navigation = page.getByRole('navigation', { name: '报告导航' });
+  await expect(navigation.getByRole('link', { name: '返回研究工作台' })).toHaveAttribute('href', `${preview}/app/analysis/report-1`);
+  await expect(navigation.getByRole('link', { name: '返回首页' })).toHaveAttribute('href', `${preview}/`);
   await expect(page.getByRole('article').locator('header').getByText('暂不评级', { exact: true })).toBeVisible();
   await expect(page.getByText('部分研究维度暂缺：技术面分析。')).toBeVisible();
   await expect(page.getByRole('cell', { name: '15.99%' })).toBeVisible();
@@ -124,6 +127,8 @@ test('opens a degraded report from history and downloads the PDF after it become
   expect(download.suggestedFilename()).toBe('FINEX_600519.pdf');
   expect(await readFile(await download.path())).toEqual(pdf);
   expect(probes).toBe(2);
+  await navigation.getByRole('link', { name: '返回首页' }).click();
+  await expect(page).toHaveURL(/\/react-preview\/$/);
 });
 
 test('retries a failed dimension and clears the previous report and PDF state', async ({ page }) => {

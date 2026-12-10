@@ -13,18 +13,13 @@ from uuid import uuid4
 
 from langsmith import Client, trace, tracing_context
 from langchain_core.tracers.context import tracing_v2_enabled
+from src.utils.agent_output import AGENT_RESULT_KEYS, assess_agent_result
 from src.utils.research_scope import research_scope, agent_role
 
 
 logger = logging.getLogger(__name__)
 _client = None
-RESULT_KEYS = {
-    "fundamental": "fundamental_analysis",
-    "technical": "technical_analysis",
-    "value": "value_analysis",
-    "news": "news_analysis",
-    "summary": "final_report",
-}
+RESULT_KEYS = {agent_key: result_key for agent_key, (result_key, _) in AGENT_RESULT_KEYS.items()}
 
 
 @lru_cache(maxsize=1)
@@ -109,17 +104,13 @@ def finish_trace(run, result, agent_key=None):
     """Mark returned error dictionaries as failures without changing control flow."""
     if run is None:
         return
-    data = (result or {}).get("data", {})
+    data = result.get("data") if isinstance(result, dict) else None
     if agent_key:
-        key = RESULT_KEYS[agent_key]
-        error_key = "summary_error" if agent_key == "summary" else f"{key}_error"
-        errors = {error_key: data[error_key]} if data.get(error_key) else {}
-        if not errors and not data.get(key):
-            errors = {error_key: "分析未返回有效结果"}
+        _, error = assess_agent_result(agent_key, data)
+        errors = {AGENT_RESULT_KEYS[agent_key][1]: error} if error else {}
     else:
-        errors = {key: value for key, value in data.items()
-                  if key in {"summary_error", *(f"{k}_analysis_error" for k in RESULT_KEYS if k != "summary")}
-                  and value}
+        data = data if isinstance(data, dict) else {}
+        errors = {error_key: data[error_key] for _, error_key in AGENT_RESULT_KEYS.values() if data.get(error_key)}
     run.end(outputs={"status": "failed" if errors else "completed", "errors": errors},
             error="; ".join(f"{key}: {value}" for key, value in errors.items()) or None)
 

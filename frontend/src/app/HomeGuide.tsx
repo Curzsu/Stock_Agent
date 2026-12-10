@@ -65,9 +65,11 @@ export function HomeGuide() {
         </ol>
       </section>
       <section className={`${styles.section} ${styles.faq}`} aria-labelledby="analysis-faq-title">
-        <h2 id="analysis-faq-title" ref={setFaqHeading}>常见问题</h2>
-        <div className={styles.questions}>
-          {questions.map((item) => <FaqItem key={item.question} {...item} />)}
+        <div className={styles.faqLayout}>
+          <h2 id="analysis-faq-title" ref={setFaqHeading}>常见问题</h2>
+          <div className={styles.questions}>
+            {questions.map((item) => <FaqItem key={item.question} {...item} />)}
+          </div>
         </div>
       </section>
     </>

@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from src.utils.state_definition import AgentState
 from src.utils.logging_config import setup_logger, ERROR_ICON, SUCCESS_ICON, WAIT_ICON
-from src.utils.api_settings import current_api_settings, current_summary_mode
+from src.utils.api_settings import current_summary_api_settings, current_summary_mode
 from src.utils.execution_logger import get_execution_logger
 from src.utils.pdf_converter import start_pdf_generation
 from src.utils.agent_config import REACT_TIMEOUT_SECONDS
@@ -404,7 +404,7 @@ async def summary_agent(state: AgentState) -> Dict[str, Any]:
             logger.info(f"{WAIT_ICON} SummaryAgent: Using OpenAI API...")
             
             # 创建OpenAI模型（使用直接API调用，而不是ReAct框架进行汇总）
-            api_key, base_url, model_name = current_api_settings()
+            api_key, base_url, model_name = current_summary_api_settings()
 
             # 验证必要的环境变量是否存在
             if not all([api_key, base_url, model_name]):
@@ -571,6 +571,11 @@ async def summary_agent(state: AgentState) -> Dict[str, Any]:
         logger.error(
             f"{ERROR_ICON} SummaryAgent: Error generating final report: {e}", exc_info=True)
         current_data["summary_error"] = f"Error generating final report: {e}"
+
+        if not state.get("metadata", {}).get("write_error_report", True):
+            execution_logger.log_agent_complete(
+                agent_name, current_data, time.time() - agent_start_time, False, str(e))
+            return {"data": current_data, "messages": messages}
 
         # 即使出现错误也创建最小化的报告
         error_report = f"""
