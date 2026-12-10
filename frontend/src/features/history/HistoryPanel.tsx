@@ -116,18 +116,20 @@ export function HistoryPanel({ standalone = false, reveal = false }: { standalon
     <section className={styles.section} aria-label="历史报告">
       <div className={styles.container}>
         <header ref={setHeading} className={styles.header}>
-          <Heading>历史报告</Heading>
+          <div className={styles.titleGroup}>
+            <Heading>历史报告</Heading>
+            {items && <span className={styles.count}>{items.length} 份报告</span>}
+          </div>
           <div className={styles.controls}>
-            {items && <span>{items.length} 份报告</span>}
-            {standalone ? <Link to="/">返回首页</Link> : (
+            {standalone ? <Link className={styles.historyLink} to="/">返回首页</Link> : (
               <>
-                <Link to="/app/history">查看全部</Link>
-                {Boolean(items?.length) && (
-                  <>
-                    <button type="button" aria-label="上一份报告" disabled={!controls.previous} onClick={() => scroll(-1)}>‹</button>
-                    <button type="button" aria-label="下一份报告" disabled={!controls.next} onClick={() => scroll(1)}>›</button>
-                  </>
-                )}
+                <Link className={styles.historyLink} to="/app/history">查看全部</Link>
+                {items?.length && (controls.previous || controls.next) ? (
+                  <div className={styles.pager} role="group" aria-label="翻动历史报告">
+                    <button type="button" aria-label="上一份报告" disabled={!controls.previous} onClick={() => scroll(-1)} />
+                    <button type="button" aria-label="下一份报告" disabled={!controls.next} onClick={() => scroll(1)} />
+                  </div>
+                ) : null}
               </>
             )}
           </div>

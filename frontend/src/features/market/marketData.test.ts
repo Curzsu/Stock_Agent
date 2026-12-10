@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { aggregateIndex, indexSeries, readIndex, readStock, stockSeries } from './marketData';
+import { aggregateIndex, indexChange, indexSeries, indexYearBoundaries, readIndex, readStock, stockSeries } from './marketData';
 import { constrainRange, zoomFromRight } from './chartRange';
 
 const row = (time: number, open: number, close: number, volume: number) => ({
@@ -14,12 +14,27 @@ it('aggregates index OHLC and volume by the Shanghai trading week and month', ()
     row(utc('2026-09-06T17:00Z'), 103, 107, 28),
   ] });
   expect(aggregateIndex(rows, 'w', true)[0]).toEqual({
-    time: '2026-08-31', open: 100, high: 105, low: 100, close: 103, volume: 38,
+    time: '2026-08-31', endTime: '2026-09-01', open: 100, high: 105, low: 100, close: 103, volume: 38,
   });
   expect(aggregateIndex(rows, 'm', true).map(({ time, close }) => [time, close])).toEqual([
     ['2026-08-31', 105], ['2026-09-01', 107],
   ]);
   expect(aggregateIndex(rows, 'w', false)).toHaveLength(1);
+});
+
+it('retains the last trade date of an aggregated period and labels only real year boundaries', () => {
+  const rows = readIndex({ ok: true, data: [
+    row(utc('2025-12-31'), 90, 100, 5),
+    row(utc('2026-01-05'), 100, 98, 5),
+    row(utc('2026-01-30'), 98, 110, 5),
+  ] });
+  const period = aggregateIndex(rows, 'm', true)[1];
+  expect([period.time, period.endTime]).toEqual(['2026-01-05', '2026-01-30']);
+  expect(indexYearBoundaries(rows)).toEqual([{ time: '2026-01-05', year: '2026' }]);
+  expect(indexYearBoundaries(rows.slice(1))).toEqual([{ time: '2026-01-05', year: '2026' }]);
+  expect(indexChange(period.close, rows[0].close)).toBeCloseTo(10);
+  expect(indexChange(period.close)).toBeUndefined();
+  expect(indexChange(period.close, 0)).toBeUndefined();
 });
 
 it('uses the previous index close for volume color and real daily windows for averages', () => {
@@ -65,4 +80,6 @@ it('keeps the latest edge fixed during wheel zoom and bounds panning to real his
   const zoomed = zoomFromRight({ from: 70, to: 99.5 }, 180, 100);
   expect(zoomed.to).toBe(99.5);
   expect(zoomed.from).toBeLessThan(70);
+  expect(constrainRange({ from: -20, to: 110 }, 100, true)).toEqual({ from: -30.5, to: 99.5 });
+  expect(zoomFromRight({ from: -.5, to: 99.5 }, 180, 100, true).from).toBeLessThan(-.5);
 });

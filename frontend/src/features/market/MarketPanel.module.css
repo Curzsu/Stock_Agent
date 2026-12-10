@@ -61,6 +61,39 @@
   backdrop-filter: blur(16px);
 }
 .panel[data-variant="index"] :is(.chart, .placeholder) { height: 400px; }
+.yearAxis {
+  position: absolute;
+  z-index: 1;
+  inset-inline: .25rem;
+  bottom: .25rem;
+  overflow: hidden;
+  pointer-events: none;
+}
+.yearAxis span {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  color: var(--wb-gold);
+  font-size: .875rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.selection, .historyLoading {
+  position: absolute;
+  top: 2rem;
+  z-index: 2;
+  margin: 0;
+  padding: .5rem .8rem;
+  border-radius: 12px;
+  background: rgba(255,255,255,.94);
+  box-shadow: 0 2px 12px rgba(0,0,0,.1);
+  color: var(--wb-ink);
+  font-size: .875rem;
+  pointer-events: none;
+}
+.selection { text-align: center; }
+.selection[hidden] { display: none; }
+.historyLoading { left: 1.25rem; border-radius: 999px; }
 
 .stockHeader, .toolbar, .quote { display: flex; align-items: center; flex-wrap: wrap; }
 .stockHeader { justify-content: space-between; gap: 12px; color: var(--wb-muted); font-size: 11px; }
@@ -143,6 +176,7 @@
 
 @media (max-width: 768px) {
   .panel[data-variant="index"] :is(.chart, .placeholder) { height: 300px; }
+  .selection { top: 4.75rem; }
 }
 @media (max-width: 720px) {
   .panel[data-variant="stock"] { padding-block: 20px; }
