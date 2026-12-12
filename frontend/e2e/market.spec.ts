@@ -31,7 +31,7 @@ async function mockMarket(page: Page) {
         company_name: '测试标的',
         stock_code: 'sh.600519',
         progress: { fundamental: 'completed', technical: 'running', value: 'failed' },
-        agent_details: { fundamental: { status: 'completed', summary: '已核对财务数据' } },
+        agent_details: { fundamental: { status: 'completed', summary: '已核对财务数据', completed_at: '2026-09-25T14:12:36' } },
       } });
     } else if (url.pathname === '/api/analysis/fixture/partial') {
       await route.fulfill({ json: { results: {
@@ -477,6 +477,13 @@ for (const width of [1280, 390]) {
     await expect(cards).toHaveCount(5);
     const summary = research.locator('[data-agent="summary"]');
     await expect(summary.getByText('等待技术面、新闻分析结束后汇总。')).toBeVisible();
+    const index = summary.getByLabel('各项分析进度');
+    if (width === 1280) {
+      await expect(index.getByRole('term')).toHaveText(['基本面分析', '技术面分析', '估值分析', '新闻分析']);
+      await expect(index.getByRole('definition')).toHaveText(['14:12:36 完成', '分析中', '未完成', '等待中']);
+    } else {
+      await expect(index).toBeHidden();
+    }
     await expect(page.getByRole('button', { name: '重试估值分析' })).toHaveCount(0);
     const open = research.getByRole('button', { name: '查看阶段结果' });
     await expect(open).toBeVisible();

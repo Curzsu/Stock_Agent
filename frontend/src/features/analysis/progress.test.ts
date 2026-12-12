@@ -24,10 +24,12 @@ it('keeps the workbench order and phase decisions consistent with the current pa
   }
 });
 
-it('preserves the summary, execution error and running copy in that order', () => {
+it('preserves the preview and error text, and describes the current work when both are absent', () => {
   for (const agent of AGENTS) {
+    expect(agentSummary(agent, { status: 'running' })).toBe(agent === 'summary'
+      ? '正在整理分析结果，撰写报告。'
+      : legacy.agentSummaryForStatus(agent, { status: 'running' }));
     for (const detail of [
-      { status: 'running' },
       { status: 'failed', error: '数据不可用' },
       { status: 'failed', summary: '已有摘要', error: '数据不可用' },
     ] as const) {

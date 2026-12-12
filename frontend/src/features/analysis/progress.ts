@@ -16,7 +16,7 @@ const runningSummaries: Record<Agent, string> = {
   technical: '正在核对价格趋势、成交动能与关键压力区。',
   value: '正在计算历史估值分位，并与行业水平进行比较。',
   news: '正在检索公开信息、重要事件与潜在风险信号。',
-  summary: '正在交叉验证四路研究，并生成综合研判。',
+  summary: '正在整理分析结果，撰写报告。',
 };
 
 const specialties: Record<Agent, string> = {
@@ -24,7 +24,7 @@ const specialties: Record<Agent, string> = {
   technical: '价格趋势 · 成交动能 · 关键区间',
   value: '历史分位 · 行业对照 · 安全边际',
   news: '公司公告 · 事件追踪 · 风险信号',
-  summary: '交叉验证 · 核心结论 · 风险边界',
+  summary: '暂无研判摘要。',
 };
 
 export function hasRunningAgents({ progress, agent_details }: AnalysisSnapshot) {

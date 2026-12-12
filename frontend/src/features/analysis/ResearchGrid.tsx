@@ -15,11 +15,15 @@ const statusLabels: Record<AgentStatus, string> = {
   waiting: '等待中', running: '分析中', completed: '已完成', failed: '未完成',
 };
 const summaryLabels: Record<AgentStatus, string> = { ...statusLabels, waiting: '等待汇总', running: '汇总中' };
+const completionTime = new Intl.DateTimeFormat('zh-CN', { timeStyle: 'medium', hourCycle: 'h23' });
+
+function statusLabel({ agent, status }: ResearchStep, ended: boolean) {
+  const labels = agent === 'summary' ? summaryLabels : statusLabels;
+  return ended && status === 'waiting' ? '未完成' : labels[status];
+}
 
 function StatusBadge({ step, ended }: { step: ResearchStep; ended: boolean }) {
-  const { agent, status } = step;
-  const labels = agent === 'summary' ? summaryLabels : statusLabels;
-  const label = ended && status === 'waiting' ? '未完成' : labels[status];
+  const { status } = step;
   return (
     <span className={styles.badge}>
       {status === 'running' ? <span className={styles.signal} aria-hidden="true"><i /><i /><i /></span> : (
@@ -30,45 +34,36 @@ function StatusBadge({ step, ended }: { step: ResearchStep; ended: boolean }) {
           )}
         </svg>
       )}
-      {label}
+      {statusLabel(step, ended)}
     </span>
   );
 }
 
-// The four inputs mirror the order and positions of the analyst cards.
-function SynthesisMap({ inputs }: { inputs: ResearchStep[] }) {
+function ResearchIndex({ inputs, ended }: { inputs: ResearchStep[]; ended: boolean }) {
   return (
-    <svg viewBox="-172 -98 344 196" className={styles.map} aria-hidden="true" fill="none">
-      <g stroke="currentColor">
-        <circle r="93" opacity=".09" />
-        <circle r="73" opacity=".15" />
-        <circle className={styles.dial} r="54" opacity=".45" strokeDasharray="1 6.07" strokeWidth="4" />
-      </g>
-      {inputs.map(({ agent, status }, index) => {
-        const x = index % 2 ? 1 : -1;
-        const y = index < 2 ? -1 : 1;
+    <dl className={styles.index} aria-label="各项分析进度">
+      {inputs.map((step) => {
+        const { agent, status, completed_at: end } = step;
+        const timestamp = end ? Date.parse(end) : NaN;
         return (
-          <g key={agent} data-status={status}>
-            <text x={112 * x} y={60 * y} textAnchor={x < 0 ? 'end' : 'start'} dy=".36em">{titles[agent]}</text>
-            <g transform={`scale(${x} ${y})`}>
-              <path d="M94 60 H80 Q68 60 57 49 L28 23" stroke="currentColor" strokeWidth="1.6" />
-              <circle cx="96" cy="60" r="9" fill="currentColor" opacity=".15" />
-              <circle cx="96" cy="60" r="4" fill="currentColor" />
-            </g>
-          </g>
+          <div key={agent}>
+            <dt>{dimensionTitles[agent]}</dt>
+            <dd data-status={status}>
+              {status === 'completed' && end && Number.isFinite(timestamp)
+                ? <><time dateTime={end}>{completionTime.format(timestamp)}</time> 完成</>
+                : statusLabel(step, ended)}
+            </dd>
+          </div>
         );
       })}
-      <circle r="40" fill="#203f38" stroke="currentColor" strokeOpacity=".5" />
-      <circle r="33" fill="currentColor" fillOpacity=".08" stroke="currentColor" />
-      <text textAnchor="middle" dy=".35em" className={styles.monogram}>FX</text>
-    </svg>
+    </dl>
   );
 }
 
 function waitingMessage(inputs: ResearchStep[]) {
   const pending = inputs.filter(({ status }) => status === 'waiting' || status === 'running');
-  if (pending.length === inputs.length) return '四路分析结束后，将交叉核对结果，生成综合研判。';
-  if (!pending.length) return '各项分析已结束，等待汇总现有结果。';
+  if (pending.length === inputs.length) return '四项分析结束后开始汇总。';
+  if (!pending.length) return '各项分析已结束，准备汇总。';
   return `等待${pending.map(({ agent }) => titles[agent]).join('、')}分析结束后汇总。`;
 }
 
@@ -118,8 +113,8 @@ export function ResearchGrid({ steps, ended, partial, retry, reportPath }: {
                 {duration != null && <span className={styles.duration}>{Math.max(1, Math.round(duration / 1000))} 秒</span>}
                 <StatusBadge step={step} ended={ended} />
               </header>
-              {synthesis && <SynthesisMap inputs={inputs} />}
               <p className={styles.description} data-scroll-region>{message}</p>
+              {synthesis && <ResearchIndex inputs={inputs} ended={ended} />}
               {fragment && (
                 <button className={styles.partial} type="button" aria-expanded={open}
                   aria-controls={open ? `result-${agent}` : undefined}
