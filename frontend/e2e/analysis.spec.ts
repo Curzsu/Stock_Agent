@@ -158,6 +158,8 @@ test('keeps completed research visible for an interrupted task', async ({ page }
   });
   await page.goto('/react-preview/app/analysis/interrupted-task');
   await expect(page.getByRole('alert')).toHaveText('请重新发起研究');
+  await expect(page.getByRole('region', { name: '研究协同台' })).not.toContainText('等待');
+  await expect(page.getByRole('progressbar', { name: '研究进度' })).toHaveAttribute('aria-valuenow', '1');
   await page.getByText('查看阶段结果').click();
   await expect(page.getByText('仍可读的基本面结果')).toBeVisible();
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));

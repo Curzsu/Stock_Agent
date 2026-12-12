@@ -2,7 +2,7 @@ import Markdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import styles from './ReportPage.module.css';
 
-function normalizeMarkdown(source: string) {
+function normalizeMarkdown(source: string, preserveTitle: boolean) {
   let fence: string | undefined;
   const lines = source.split(/\r?\n/).filter((line) => {
     const marker = line.match(/^ {0,3}(`{3,}|~{3,})/);
@@ -14,14 +14,15 @@ function normalizeMarkdown(source: string) {
     if (marker) fence = marker[1];
     return !/^ {0,3}(?:\[TOC\]|<!--\s*TOC\s*-->)\s*$/i.test(line);
   });
-  return lines.join('\n').replace(/^(?:[ \t]*\n)*#{1,6}[ \t]+[^\n]+\n?/, '');
+  const markdown = lines.join('\n');
+  return preserveTitle ? markdown : markdown.replace(/^(?:[ \t]*\n)*#{1,6}[ \t]+[^\n]+\n?/, '');
 }
 
 function reportUrl(url: string) {
   return /^(?:https?:\/\/|mailto:|#)/i.test(url) ? defaultUrlTransform(url) : '';
 }
 
-export function ReportMarkdown({ source }: { source: string }) {
+export function ReportMarkdown({ source, preserveTitle = false }: { source: string; preserveTitle?: boolean }) {
   return (
     <div className={styles.markdown}>
       <Markdown
@@ -37,7 +38,7 @@ export function ReportMarkdown({ source }: { source: string }) {
           table: ({ children }) => <div className={styles.tableScroll} role="region" aria-label="报告数据表" tabIndex={0} data-scroll-region><table>{children}</table></div>,
         }}
       >
-        {normalizeMarkdown(source)}
+        {normalizeMarkdown(source, preserveTitle)}
       </Markdown>
     </div>
   );

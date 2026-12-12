@@ -130,7 +130,7 @@ export function AppRoutes() {
           </>
         )} />
         <Route path="/login" element={<LoginPage />} />
-        <Route path="/app/analysis/:id" element={<PrivateRoute><WorkbenchPreview /></PrivateRoute>} />
+        <Route path="/app/analysis/:id" element={<PrivateContent><WorkbenchPreview /></PrivateContent>} />
         <Route path="/app/analysis/:id/report" element={<PrivateRoute><Suspense fallback={<p role="status">正在加载报告…</p>}><ReportPage /></Suspense></PrivateRoute>} />
         <Route path="/app/history" element={<PrivateRoute><HistoryPanel standalone /></PrivateRoute>} />
         <Route path="*" element={(

@@ -31,10 +31,12 @@ async function mockMarket(page: Page) {
         company_name: '测试标的',
         stock_code: 'sh.600519',
         progress: { fundamental: 'completed', technical: 'running', value: 'failed' },
-        agent_details: { fundamental: { status: 'completed', summary: '已核对财务数据' } },
+        agent_details: { fundamental: { status: 'completed', summary: '已核对财务数据', completed_at: '2026-09-25T14:12:36' } },
       } });
     } else if (url.pathname === '/api/analysis/fixture/partial') {
-      await route.fulfill({ json: { results: { fundamental_analysis: '已完成财务质量核对' } } });
+      await route.fulfill({ json: { results: {
+        fundamental_analysis: '# 经营质量\n\n已完成财务质量核对\n\n| 项目 | 结果 |\n| --- | --- |\n| 现金流 | 已核对 |',
+      } } });
     } else if (url.pathname === '/api/stock-market') {
       const frequency = url.searchParams.get('frequency');
       if (frequency === 'm') {
@@ -375,6 +377,9 @@ test('workbench reads the task snapshot and caches stock periods without startin
   await page.goto('/react-preview/app/analysis/fixture');
   await expect(page.getByRole('heading', { name: '正在研究 测试标的' })).toBeVisible();
   await expect(page.getByText('1 / 5 已完成')).toBeVisible();
+  const progress = page.getByRole('progressbar', { name: '研究进度' });
+  await expect(progress).toHaveAttribute('aria-valuenow', '1');
+  await expect(progress).toHaveAttribute('aria-valuemax', '5');
   await expect(page.getByText('阶段研究结果正在陆续返回')).toBeVisible();
   await expect(page.getByRole('heading', { name: '综合研判' })).toBeVisible();
   await expect(page.getByText('已核对财务数据')).toBeVisible();
@@ -415,7 +420,7 @@ async function computed(locator: Locator, properties: string[]) {
 }
 
 for (const width of [1280, 390]) {
-  test(`keeps legacy market surfaces and research card geometry at ${width}px`, async ({ context, page }) => {
+  test(`keeps legacy home market surfaces at ${width}px`, async ({ context, page }) => {
     const legacy = await context.newPage();
     await Promise.all([page, legacy].map(async (tab) => {
       await tab.setViewportSize({ width, height: 900 });
@@ -460,18 +465,66 @@ for (const width of [1280, 390]) {
       .toEqual(await computed(legacy.locator('#ctaSection'), [...surface, 'padding-top', 'padding-left']));
     expect(await computed(footer.getByRole('link', { name: '开始分析' }), controls))
       .toEqual(await computed(legacy.locator('#ctaAnalyzeBtn'), controls));
+  });
 
-    await legacy.locator('#analysisSection').evaluate((section) => section.classList.add('active'));
+  test(`aligns the analysts, synthesis and stock chart at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mockMarket(page);
     await page.goto('/react-preview/app/analysis/fixture');
     const research = page.getByRole('region', { name: '研究协同台' });
     await expect(research.getByRole('heading', { name: '技术面分析师' })).toBeVisible();
-    const card = ['border-top-width', 'border-top-left-radius', 'padding-top', 'padding-left'];
-    const oldGrid = legacy.locator('#workbenchRunningState');
-    const oldAgent = oldGrid.locator('[data-agent="technical"]');
-    await oldAgent.evaluate((agent) => agent.setAttribute('data-status', 'running'));
-    expect(await computed(research.locator('[data-agent="technical"]'), [...card, 'background-image', 'box-shadow']))
-      .toEqual(await computed(oldAgent, [...card, 'background-image', 'box-shadow']));
-    const stock = page.getByRole('region', { name: '行情概览' });
-    expect(await computed(stock, surface)).toEqual(await computed(oldGrid.locator('.market-overview'), surface));
+    const cards = research.getByRole('article');
+    await expect(cards).toHaveCount(5);
+    const summary = research.locator('[data-agent="summary"]');
+    await expect(summary.getByText('等待技术面、新闻分析结束后汇总。')).toBeVisible();
+    const index = summary.getByLabel('各项分析进度');
+    if (width === 1280) {
+      await expect(index.getByRole('term')).toHaveText(['基本面分析', '技术面分析', '估值分析', '新闻分析']);
+      await expect(index.getByRole('definition')).toHaveText(['14:12:36 完成', '分析中', '未完成', '等待中']);
+    } else {
+      await expect(index).toBeHidden();
+    }
+    await expect(page.getByRole('button', { name: '重试估值分析' })).toHaveCount(0);
+    const open = research.getByRole('button', { name: '查看阶段结果' });
+    await expect(open).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const boxes = () => cards.evaluateAll((items) => items.map((item) => {
+      const { top, bottom, left, right, height } = item.getBoundingClientRect();
+      return { top, bottom, left, right, height };
+    }));
+    const before = await boxes();
+    const [fundamental, technical, value, news, synthesis] = before;
+    if (width === 1280) {
+      expect(technical.left).toBeGreaterThan(fundamental.right);
+      expect(technical.top).toBe(fundamental.top);
+      expect(value.top).toBeGreaterThan(fundamental.bottom);
+      expect(news.top).toBe(value.top);
+      expect(synthesis.left).toBeGreaterThan(technical.right);
+      expect(synthesis.top).toBe(fundamental.top);
+      expect(synthesis.bottom).toBe(news.bottom);
+    } else {
+      for (let i = 1; i < before.length; i++) {
+        expect(before[i].top).toBeGreaterThan(before[i - 1].bottom);
+      }
+    }
+    const stock = (await page.getByRole('region', { name: '行情概览' }).boundingBox())!;
+    expect(stock.y).toBeGreaterThan(synthesis.bottom);
+    expect(stock.x).toBe(fundamental.left);
+    expect(stock.x + stock.width).toBeCloseTo(synthesis.right);
+
+    await open.press('Enter');
+    const result = page.getByRole('region', { name: '基本面分析 · 阶段结果' });
+    await expect(result.getByText('已完成财务质量核对')).toBeVisible();
+    await expect(result.getByRole('heading', { name: '经营质量' })).toBeVisible();
+    await expect(result.getByRole('cell', { name: '现金流' })).toBeVisible();
+    const expanded = await boxes();
+    expect(expanded[0].height).toBe(fundamental.height);
+    expect(expanded[4].height).toBe(synthesis.height);
+    const panel = (await result.boundingBox())!;
+    expect(panel.width).toBe(stock.width);
+    if (width === 390) expect(panel.y + panel.height).toBeLessThan(expanded[1].top);
+    else expect(panel.y).toBeGreaterThan(expanded[4].bottom);
+    await result.getByRole('button', { name: '收起结果' }).click();
+    await expect(open).toBeFocused();
   });
 }
