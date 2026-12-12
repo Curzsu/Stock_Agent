@@ -28,7 +28,7 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PROJECT_ROOT)
 sys.path.insert(0, os.path.join(PROJECT_ROOT, "agents"))
 
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 
 with open(os.path.join(PROJECT_ROOT, "tests", "fixtures", "executive_summary.md"), encoding="utf-8") as _fixture:
     SUMMARY_REPORT = _fixture.read()
@@ -79,7 +79,10 @@ def _make_fake_react_agent(content="这是模拟分析结果", *, raise_exc=None
     async def fake_ainvoke(input_data, config=None):
         if raise_exc is not None:
             raise raise_exc
-        return {"messages": [AIMessage(content=content)]}
+        return {"messages": [
+            ToolMessage(content="sh.600519 贵州茅台", name="get_stock_basic_info", tool_call_id="basic"),
+            AIMessage(content=content),
+        ]}
 
     fake_agent.ainvoke = fake_ainvoke
     return fake_agent

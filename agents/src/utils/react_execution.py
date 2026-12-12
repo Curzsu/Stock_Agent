@@ -14,12 +14,21 @@ class AgentDeadlineExceeded(asyncio.TimeoutError):
     pass
 
 
+def is_evidence(message):
+    return (
+        isinstance(message, ToolMessage)
+        and message.status == 'success'
+        and message.name != 'get_latest_trading_date'  # Calendar metadata alone cannot support a stock analysis.
+        and successful((message.content, message.artifact))
+    )
+
+
 class Evidence(AsyncCallbackHandler):
     def __init__(self):
         self.tools = []
 
     async def on_tool_end(self, output, **kwargs):
-        if isinstance(output, ToolMessage) and output.status != 'error' and successful(output.content):
+        if is_evidence(output):
             self.tools.append(output)
 
 
@@ -29,9 +38,7 @@ async def run_react(agent, data, *, timeout_seconds, recursion_limit, llm=None):
     if not math.isfinite(reserve) or reserve <= 0:
         raise ValueError('收尾预留时间必须为正的有限秒数')
     evidence = Evidence()
-    config = {'recursion_limit': recursion_limit}
-    if llm is not None:
-        config['callbacks'] = [evidence]
+    config = {'recursion_limit': recursion_limit, 'callbacks': [evidence]}
     task = asyncio.create_task(agent.ainvoke(data, config=config))
     response = None
     try:
@@ -44,24 +51,24 @@ async def run_react(agent, data, *, timeout_seconds, recursion_limit, llm=None):
             except GraphRecursionError:
                 if llm is None:
                     raise
-            if llm is None:
-                return response
-            if response is not None:
-                last = response.get('messages', [])[-1:]
-                reason = (last[0].response_metadata.get('finish_reason') or last[0].response_metadata.get('stop_reason')) if last else None
-                if reason not in {'length','max_tokens'}:
-                    return response
         elif llm is None:
             raise AgentDeadlineExceeded(f'分析总时限已到（{timeout_seconds:g} 秒）')
     finally:
         if not task.done():
             task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-    # One bounded, tool-free synthesis. Reuse evidence; never restart retrieval.
-    tools = [m for m in (response or {}).get('messages', []) if isinstance(m, ToolMessage)
-             and m.status != 'error' and successful(m.content)] or evidence.tools
+    # Normal completion and bounded synthesis require the same retrieval evidence.
+    messages = (response or {}).get('messages', [])
+    tools = [m for m in messages if is_evidence(m)] or evidence.tools
     if not tools:
-        raise ValueError('取数阶段已结束，未取得足以生成分析的有效资料，无法进行收尾生成')
+        raise ValueError('取数阶段未取得有效资料，无法生成分析。')
+    if response is not None:
+        metadata = messages[-1].response_metadata if messages else {}
+        reason = metadata.get('finish_reason') or metadata.get('stop_reason')
+        if llm is None or reason not in {'length', 'max_tokens'}:
+            return response
+
+    # One bounded, tool-free synthesis. Reuse evidence; never restart retrieval.
     remaining = timeout_seconds - (time.monotonic()-started)
     if remaining <= 0:
         raise AgentDeadlineExceeded(f'分析总时限已到（{timeout_seconds:g} 秒）')

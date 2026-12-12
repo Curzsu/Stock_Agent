@@ -16,7 +16,7 @@ from src.tools import mcp_client
 
 
 class TestDeadlines(unittest.IsolatedAsyncioTestCase):
-    async def test_react_can_finish_after_a_tool_timeout(self):
+    async def test_react_can_finish_after_a_tool_timeout_with_other_evidence(self):
         from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
         from langchain_core.messages import AIMessage, ToolMessage
         from langgraph.prebuilt import create_react_agent
@@ -26,14 +26,19 @@ class TestDeadlines(unittest.IsolatedAsyncioTestCase):
                 return self
         async def hang():
             await asyncio.Event().wait()
+        async def fetch():
+            return 'ROE=12%'
         tool = StructuredTool.from_function(coroutine=hang, name='slow', description='Slow probe')
+        working = StructuredTool.from_function(coroutine=fetch, name='profit', description='Profit')
         model = Model(responses=[AIMessage(content='', tool_calls=[{'name': 'slow', 'args': {}, 'id': 'call1'}]),
+                                 AIMessage(content='', tool_calls=[{'name': 'profit', 'args': {}, 'id': 'call2'}]),
                                  AIMessage(content='数据缺失，依据已有材料分析并保留判断边界。')])
-        graph = create_react_agent(model, mcp_client.serialize_mcp_tools([tool], timeout_seconds=.01))
+        graph = create_react_agent(model, mcp_client.serialize_mcp_tools([tool, working], timeout_seconds=.01))
         result = await run_react(graph, {'messages': [('user', 'analyse')]}, timeout_seconds=2, recursion_limit=8)
         errors = [m for m in result['messages'] if isinstance(m, ToolMessage)]
         self.assertEqual(errors[0].status, 'error')
         self.assertIn('超时', errors[0].content)
+        self.assertEqual(errors[1].content, 'ROE=12%')
         self.assertIn('数据缺失', result['messages'][-1].content)
 
     async def test_old_timeout_cleanup_cannot_close_replacement_session(self):

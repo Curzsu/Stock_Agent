@@ -7,7 +7,7 @@ import threading
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -268,6 +268,90 @@ class TestAnalysisSessionApi(unittest.TestCase):
 
         response = self.client.post("/api/analysis/session1/retry/summary")
         self.assertEqual(response.status_code, 409)
+
+    def test_workflow_timeout_allows_summary_retry_with_all_fragments(self):
+        expected = {server.AGENT_RESULT_KEYS[key][0]: key + " result" for key in server.RETRYABLE_AGENTS}
+
+        async def timeout(callbacks, state):
+            for key in server.RETRYABLE_AGENTS:
+                await callbacks["progress_callback"](key, "running")
+                field = server.AGENT_RESULT_KEYS[key][0]
+                await callbacks["result_callback"](key, {"data": {field: expected[field]}})
+            await callbacks["progress_callback"]("summary", "running")
+            raise asyncio.TimeoutError
+
+        with patch.object(server, "verify_stock_code_exists", return_value=(True, "贵州茅台")), \
+             patch.object(server, "build_workflow", side_effect=lambda **kwargs: kwargs), \
+             patch.object(server, "invoke_workflow", timeout):
+            asyncio.run(server.run_analysis_workflow("session1", "600519"))
+
+        status = self.client.get("/api/status/session1").json()
+        self.assertEqual(status["status"], "error")
+        self.assertIn("超时", status["error"])
+        self.assertIsNone(status["current_task"])
+        self.assertEqual(status["progress"]["summary"], "failed")
+        self.assertEqual(status["agent_details"]["summary"]["status"], "failed")
+        self.assertTrue(status["agent_details"]["summary"]["completed_at"])
+        self.assertEqual(self.session.partial_results, expected)
+        for key in server.RETRYABLE_AGENTS:
+            self.assertEqual(status["agent_details"][key]["status"], "completed")
+        with patch.object(server, "launch_job"):
+            self.assertEqual(self.client.post("/api/analysis/session1/retry/summary").status_code, 202)
+            self.assertEqual(self.client.post("/api/analysis/session1/retry/summary").status_code, 409)
+        summary = AsyncMock(return_value={"data": {"final_report": "成功汇总"}})
+        asyncio.run(server.retry_agent_and_summary("session1", "summary", summarizer=summary))
+        for field, text in expected.items():
+            self.assertEqual(summary.await_args.args[0]["data"][field], text)
+        self.assertEqual(self.session.status, "completed")
+
+    def test_managed_job_persists_retryable_error_after_outer_timeout(self):
+        store = Mock()
+        self.session._store = store
+        for key in server.RETRYABLE_AGENTS:
+            field = server.AGENT_RESULT_KEYS[key][0]
+            server.record_agent_result(self.session, key, {"data": {field: key}})
+        server.mark_agent_status(self.session, "summary", "running")
+        asyncio.run(server.run_managed_job(self.session, AsyncMock(side_effect=asyncio.TimeoutError)))
+        _, _, status, snapshot, _ = store.checkpoint.call_args.args
+        self.assertEqual(status, "error")
+        self.assertEqual(snapshot["agent_details"]["summary"]["status"], "failed")
+        self.assertEqual(snapshot["partial_results"], self.session.partial_results)
+        self.assertIsNone(snapshot["current_task"])
+
+    def test_old_timeout_snapshot_can_be_retried_without_changing_original_end_time(self):
+        for key in server.RETRYABLE_AGENTS:
+            field = server.AGENT_RESULT_KEYS[key][0]
+            server.record_agent_result(self.session, key, {"data": {field: key}})
+        server.mark_agent_status(self.session, "summary", "running")
+        self.session.error = "分析超时"
+        self.session.end_time = datetime.now().isoformat()
+        self.session.status = "error"
+        stored = self.session.model_dump()
+        restored = server.restore_analysis_session(stored)
+        self.assertEqual(restored.agent_details["summary"]["completed_at"], self.session.end_time)
+        self.assertEqual(restored.end_time, self.session.end_time)
+        self.assertEqual(restored.progress["summary"], "failed")
+        self.assertEqual(restored.partial_results, self.session.partial_results)
+        server.prepare_analysis_retry(restored, "summary")
+        self.assertEqual(restored.status, "running")
+        self.assertEqual(stored["agent_details"]["summary"]["status"], "running")
+
+    def test_workflow_exception_closes_started_and_scheduled_dimensions(self):
+        async def crash(workflow, state):
+            server.mark_agent_status(self.session, "technical", "running")
+            raise RuntimeError("private diagnostic")
+
+        before = dict(self.session.partial_results)
+        with patch.object(server, "verify_stock_code_exists", return_value=(True, "贵州茅台")), \
+             patch.object(server, "build_workflow"), patch.object(server, "invoke_workflow", crash):
+            asyncio.run(server.run_analysis_workflow("session1", "600519"))
+        self.assertEqual(self.session.status, "error")
+        self.assertIsNone(self.session.current_task)
+        self.assertNotIn("running", self.session.progress.values())
+        self.assertEqual(self.session.partial_results, before)
+        for key in ("technical", "value", "news"):
+            self.assertEqual(self.session.agent_details[key]["status"], "failed")
+        server.prepare_analysis_retry(self.session, "technical")
 
     def test_summary_retry_reuses_partial_results(self):
         self.session.status = "error"

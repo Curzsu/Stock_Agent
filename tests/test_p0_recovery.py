@@ -7,6 +7,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'agents'))
 from langchain_core.messages import AIMessage, ToolMessage
 
 class RecoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_normal_completion_requires_successful_tool_data(self):
+        from src.utils.react_execution import run_react
+        from unittest.mock import AsyncMock
+
+        for tools in ([], [ToolMessage(content=' ', tool_call_id='1')],
+                      [ToolMessage(content='2026-08-07', name='get_latest_trading_date', tool_call_id='1')],
+                      [ToolMessage(content='未找到相关新闻。', tool_call_id='1')],
+                      [ToolMessage(content='查询失败', tool_call_id='1')],
+                      [ToolMessage(content='bad', status='error', tool_call_id='1')],
+                      [ToolMessage(content='bad', artifact={'isError': True}, tool_call_id='1')]):
+            with self.subTest(tools=tools):
+                agent = AsyncMock()
+                agent.ainvoke.return_value = {'messages': [*tools, AIMessage(content='未能取得数据')]}
+                with self.assertRaisesRegex(ValueError, '有效资料'):
+                    await run_react(agent, {}, timeout_seconds=2, recursion_limit=3)
+
     async def test_captcha_is_not_used_to_synthesize_a_report(self):
         from src.utils.react_execution import run_react
         class Agent:

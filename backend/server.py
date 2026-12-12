@@ -355,6 +355,23 @@ def finish_analysis_session(session) -> None:
     session.current_task = None
 
 
+def fail_analysis_session(session, error: str, *, ended_at=None) -> None:
+    """Close unfinished work before publishing a terminal error snapshot."""
+    session.status = "error"
+    session.error = error
+    session.end_time = ended_at or datetime.now().isoformat()
+    session.current_task = None
+    for key, (_, error_key) in AGENT_RESULT_KEYS.items():
+        status = session.agent_details[key]["status"]
+        # The four dimensions are scheduled before their individual start callbacks.
+        if status in {"completed", "failed"}:
+            session.progress[key] = status
+        elif status == "running" or session.progress.get(key) == "running" or (
+            key == "summary" and session.partial_results
+        ):
+            record_agent_result(session, key, {"data": {error_key: error}}, completed_at=session.end_time)
+
+
 RETRYABLE_AGENTS = {
     "fundamental": fundamental_agent,
     "technical": technical_agent,
@@ -712,10 +729,7 @@ async def run_managed_job(session: AnalysisStatus, operation, *args):
             report = publish_report_metadata(session)
         except Exception as exc:
             print(f"Warning: analysis {session.analysis_id} failed ({type(exc).__name__})")
-            session.status = "error"
-            session.error = "研究执行失败，请查看本机服务日志后重试。"
-            session.end_time = datetime.now().isoformat()
-            session.current_task = None
+            fail_analysis_session(session, "研究执行失败，请查看本机服务日志后重试。")
         try:
             await retry_database_write(checkpoint_analysis, session, report)
         except TaskDatabaseError as exc:
@@ -765,11 +779,22 @@ def report_metadata_for(session: AnalysisStatus, **extra) -> dict:
     return metadata
 
 
+def restore_analysis_session(data: dict) -> AnalysisStatus:
+    """Repair stale running flags in terminal snapshots saved before timeout cleanup."""
+    session = AnalysisStatus.model_validate(data)
+    if session.status == "error" and session.end_time and (
+        "running" in session.progress.values()
+        or any(detail["status"] == "running" for detail in session.agent_details.values())
+    ):
+        fail_analysis_session(session, session.error or "研究执行失败。", ended_at=session.end_time)
+    return session
+
+
 async def require_owned_analysis(
     analysis_id: str, principal: Annotated[ActiveSession, Depends(require_session)], store: TaskStorage,
 ) -> AnalysisStatus:
     if store is not None:
-        return AnalysisStatus.model_validate(await task_db_call(store.get, principal.user_id, analysis_id))
+        return restore_analysis_session(await task_db_call(store.get, principal.user_id, analysis_id))
     session = analysis_sessions.get(analysis_id)
     if session is None or session.owner_id != principal.user_id:
         raise HTTPException(status_code=404, detail="Analysis not found")
@@ -812,7 +837,10 @@ def verify_stock_code_exists(stock_code: str) -> tuple:
     if rs.error_code != '0':
         raise BaostockDataError(f"baostock 股票代码校验失败 ({rs.error_code}): {rs.error_msg}")
     if rs.next():
-        name = rs.get_row_data()[rs.fields.index('code_name')] if 'code_name' in rs.fields else None
+        row = rs.get_row_data()
+        if 'code' in rs.fields and row[rs.fields.index('code')] != stock_code:
+            raise BaostockDataError("行情服务返回的股票代码与请求不一致")
+        name = row[rs.fields.index('code_name')] if 'code_name' in rs.fields else None
         return True, name
     return False, None
 
@@ -826,42 +854,29 @@ async def run_analysis_workflow(analysis_id: str, query: str):
         await checkpoint_analysis(session)
         # Extract stock info
         company_name, stock_code = extract_stock_info(query)
-        session.company_name = company_name or query
 
         # 校验：无法识别有效的公司名称或股票代码
         if not company_name and not stock_code:
-            session.status = "error"
-            session.error = f"无法识别查询内容「{query}」，请输入有效的公司名称或股票代码。"
-            session.end_time = datetime.now().isoformat()
+            fail_analysis_session(session, f"无法识别查询内容「{query}」，请输入有效的公司名称或股票代码。")
             return
 
         # 校验：提取到公司名但无法匹配到股票代码，尝试用 baostock 在线查找
         if company_name and not stock_code:
             try:
-                stock_code, real_name = await asyncio.wait_for(
+                stock_code, _ = await asyncio.wait_for(
                     asyncio.to_thread(lookup_stock_code_by_name, company_name),
                     timeout=BAOSTOCK_TIMEOUT_SECONDS
                 )
             except asyncio.TimeoutError:
-                session.status = "error"
-                session.error = f"行情数据服务（baostock）连接超时，无法查询股票代码，请检查网络后重试。"
-                session.end_time = datetime.now().isoformat()
+                fail_analysis_session(session, "行情数据服务（baostock）连接超时，无法查询股票代码，请检查网络后重试。")
                 return
-            if stock_code:
-                if real_name:
-                    company_name = real_name
-                    session.company_name = company_name
-            else:
-                session.status = "error"
-                session.error = f"未找到「{company_name}」对应的股票代码，请确认公司名称是否正确，或直接输入股票代码（如 600519）。"
-                session.end_time = datetime.now().isoformat()
+            if not stock_code:
+                fail_analysis_session(session, f"未找到「{company_name}」对应的股票代码，请确认公司名称是否正确，或直接输入股票代码（如 600519）。")
                 return
 
         # 校验：纯数字股票代码的格式合法性（A股首位只能是0/3/6）
         if stock_code and stock_code.isdigit() and stock_code[0] not in ('0', '3', '6'):
-            session.status = "error"
-            session.error = f"股票代码「{stock_code}」不是有效的A股代码。沪市以6开头，深市以0或3开头。"
-            session.end_time = datetime.now().isoformat()
+            fail_analysis_session(session, f"股票代码「{stock_code}」不是有效的A股代码。沪市以6开头，深市以0或3开头。")
             return
 
         # 用 baostock 验证股票代码是否真实存在（最终防线）
@@ -872,19 +887,24 @@ async def run_analysis_workflow(analysis_id: str, query: str):
                 timeout=BAOSTOCK_TIMEOUT_SECONDS
             )
         except asyncio.TimeoutError:
-            session.status = "error"
-            session.error = f"行情数据服务（baostock）连接超时，无法校验股票代码，请检查网络后重试。"
-            session.end_time = datetime.now().isoformat()
+            fail_analysis_session(session, "行情数据服务（baostock）连接超时，无法校验股票代码，请检查网络后重试。")
             return
         if not exists:
-            session.status = "error"
-            session.error = f"股票代码「{full_code}」不存在或已退市，请确认后重试。"
-            session.end_time = datetime.now().isoformat()
+            fail_analysis_session(session, f"股票代码「{full_code}」不存在或已退市，请确认后重试。")
             return
-        # 如果 baostock 返回了真实名称，更新到数据中
-        if real_name and (not company_name or company_name == query):
-            company_name = real_name
-            session.company_name = company_name
+        # Only accept a different spelling when both names are known aliases of this code.
+        real_name = (real_name or "").strip()
+        if not real_name:
+            fail_analysis_session(session, f"未能核实股票代码「{full_code}」对应的公司名称，请稍后重试。")
+            return
+        if company_name and company_name != real_name and not (
+            COMPANY_CODE_MAP.get(company_name) == COMPANY_CODE_MAP.get(real_name) == stock_code
+        ):
+            fail_analysis_session(
+                session, f"股票名称与代码不匹配：{stock_code} 对应「{real_name}」，与「{company_name}」不一致，请确认后重试。"
+            )
+            return
+        session.company_name = real_name
 
         # Get current time info
         current_datetime = datetime.now()
@@ -897,6 +917,8 @@ async def run_analysis_workflow(analysis_id: str, query: str):
         # Prepare initial state
         initial_data = {
             "query": query,
+            "company_name": real_name,
+            "stock_code": full_code,
             "current_date": current_date_en,
             "current_date_cn": current_date_cn,
             "current_time": current_time,
@@ -904,17 +926,6 @@ async def run_analysis_workflow(analysis_id: str, query: str):
             "current_time_info": current_time_info,
             "analysis_timestamp": current_datetime.isoformat()
         }
-
-        if company_name:
-            initial_data["company_name"] = company_name
-
-        if stock_code:
-            if stock_code.startswith('6'):
-                initial_data["stock_code"] = f"sh.{stock_code}"
-            elif stock_code.startswith('0') or stock_code.startswith('3'):
-                initial_data["stock_code"] = f"sz.{stock_code}"
-            else:
-                initial_data["stock_code"] = stock_code
 
         session.initial_data = dict(initial_data)
 
@@ -969,30 +980,17 @@ async def run_analysis_workflow(analysis_id: str, query: str):
         finish_analysis_session(session)
 
     except asyncio.TimeoutError:
-        session.status = "error"
-        session.error = f"分析超时（超过 {WORKFLOW_TIMEOUT_SECONDS:.0f} 秒），请稍后重试。"
-        session.end_time = datetime.now().isoformat()
+        fail_analysis_session(session, f"分析超时（超过 {WORKFLOW_TIMEOUT_SECONDS:.0f} 秒），请稍后重试。")
 
     except BaostockBlacklistedError as e:
-        session.status = "error"
-        session.error = f"行情数据服务（baostock）访问已暂停：{e}"
-        session.end_time = datetime.now().isoformat()
+        fail_analysis_session(session, f"行情数据服务（baostock）访问已暂停：{e}")
 
     except BaostockDataError as e:
-        session.status = "error"
-        session.error = f"行情数据服务（baostock）暂时不可用，请稍后重试：{e}"
-        session.end_time = datetime.now().isoformat()
+        fail_analysis_session(session, f"行情数据服务（baostock）暂时不可用，请稍后重试：{e}")
 
     except Exception as exc:
         print(f"Warning: analysis {analysis_id} failed ({type(exc).__name__})")
-        session.status = "error"
-        session.error = "研究执行失败，请查看本机服务日志后重试。"
-        session.end_time = datetime.now().isoformat()
-
-    finally:
-        # MCP 是跨请求共享的长驻会话；不能在此关闭其他分析仍在使用的连接。
-        # 客户端负责故障恢复，FastAPI shutdown 负责最终清理。
-        pass
+        fail_analysis_session(session, "研究执行失败，请查看本机服务日志后重试。")
 
 # ============================================================================
 # API Endpoints
@@ -1101,7 +1099,7 @@ async def retry_failed_agent(
 ):
     """Reserve capacity and retry a failed dimension using its original model settings."""
     def prepare(data):
-        session = AnalysisStatus.model_validate(data)
+        session = restore_analysis_session(data)
         prepare_analysis_retry(session, agent_key)
         return session, task_snapshot(session)
 

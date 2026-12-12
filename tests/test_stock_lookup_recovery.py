@@ -180,6 +180,46 @@ class TestConnectionRecovery(unittest.TestCase):
 
 
 class TestStockLookup(unittest.TestCase):
+    def test_conflicting_stock_identity_stops_before_workflow(self):
+        for query in ("比亚迪（600519）", "分析长江电力(600519)", "比亚迪 600519"):
+            with self.subTest(query=query):
+                session = server.AnalysisStatus(analysis_id="conflict", status="pending", progress={})
+                with patch.dict(server.analysis_sessions, {"conflict": session}), \
+                     patch.object(server, "verify_stock_code_exists", return_value=(True, "贵州茅台")), \
+                     patch.object(server, "build_workflow") as build, patch.object(server, "invoke_workflow"):
+                    asyncio.run(server.run_analysis_workflow("conflict", query))
+                build.assert_not_called()
+                self.assertEqual(session.status, "error")
+                self.assertIn("600519", session.error)
+                self.assertIn("贵州茅台", session.error)
+                self.assertIsNotNone(session.end_time)
+                self.assertFalse(session.initial_data)
+
+    def test_verification_rejects_wrong_code_or_empty_name_from_provider(self):
+        for row in (["sz.002594", "比亚迪"], ["sh.600519", " "]):
+            session = server.AnalysisStatus(analysis_id="mismatch", status="pending", progress={})
+            with self.subTest(row=row), patch.dict(server.analysis_sessions, {"mismatch": session}), \
+                 patch.object(server, "safe_query", return_value=result([row])), \
+                 patch.object(server, "build_workflow") as build, patch.object(server, "invoke_workflow"):
+                asyncio.run(server.run_analysis_workflow("mismatch", "600519"))
+                build.assert_not_called()
+                self.assertEqual(session.status, "error")
+                self.assertFalse(session.initial_data)
+
+    def test_alias_and_code_only_use_verified_identity(self):
+        for query in ("分析茅台", "茅台（600519）", "600519"):
+            with self.subTest(query=query):
+                session = server.AnalysisStatus(analysis_id="alias", status="pending", progress={}, query=query)
+                with patch.dict(server.analysis_sessions, {"alias": session}), \
+                     patch.object(server, "verify_stock_code_exists", return_value=(True, "贵州茅台")), \
+                     patch.object(server, "build_workflow"), patch.object(server, "invoke_workflow", return_value=None) as invoke:
+                    asyncio.run(server.run_analysis_workflow("alias", query))
+                self.assertEqual(session.company_name, "贵州茅台")
+                self.assertEqual(session.initial_data["company_name"], "贵州茅台")
+                self.assertEqual(session.initial_data["stock_code"], "sh.600519")
+                self.assertEqual(invoke.await_args.args[1]["data"], session.initial_data)
+                self.assertEqual(session.query, query)
+
     def test_workflow_uses_the_full_midea_name_and_stock_code(self):
         session = server.AnalysisStatus(analysis_id="midea", status="pending", progress={})
         rows = [["sz.000333", "美的集团"]]
