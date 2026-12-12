@@ -244,6 +244,16 @@ def extract_stock_info(query: str) -> tuple:
             if stock_code or company_name:
                 break
 
+    # Keep a known name next to a bare code for conflict checks, without
+    # treating arbitrary query text (e.g. "分析 600519") as a company.
+    if stock_code and not company_name:
+        before = query[:match.start()].strip()
+        after = query[match.end():].strip()
+        for candidate in (before.removeprefix("分析").strip(), after):
+            if candidate in COMPANY_CODE_MAP:
+                company_name = candidate
+                break
+
     # Clean company name
     if company_name:
         stop_words = ['这个', '这只', '一下', '看看', '了解', '分析', '帮我', '我想', '给我', '怎么样', '如何']

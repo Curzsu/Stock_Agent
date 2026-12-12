@@ -80,8 +80,11 @@ class TestAgentFailureHandling(unittest.TestCase):
             if react_response is not None:
                 return react_response
             # success
-            from langchain_core.messages import AIMessage
-            return {"messages": [AIMessage(content="正常分析结果")]}
+            from langchain_core.messages import AIMessage, ToolMessage
+            return {"messages": [
+                ToolMessage(content="ROE=12%", tool_call_id="probe"),
+                AIMessage(content="正常分析结果"),
+            ]}
 
         fake_agent.ainvoke = fake_ainvoke
         p2 = patch.object(agent_module, "create_react_agent", return_value=fake_agent)
@@ -185,12 +188,18 @@ class TestAgentFailureHandling(unittest.TestCase):
         from importlib import import_module
         from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
+        evidence = ToolMessage(content="ROE=12%", tool_call_id="profit")
         responses = [
             {"messages": []},
-            {"messages": [AIMessage(content=" \n ")]},
-            {"messages": [HumanMessage(content="分析600519")]},
+            {"messages": [AIMessage(content="没有取数也给出结论。")]},
+            {"messages": [
+                ToolMessage(content="请求失败", status="error", tool_call_id="probe"),
+                AIMessage(content="未能取得数据。"),
+            ]},
+            {"messages": [evidence, AIMessage(content=" \n ")]},
+            {"messages": [evidence, HumanMessage(content="分析600519")]},
             {"messages": [ToolMessage(content="只有原始数据", tool_call_id="probe")]},
-            {"messages": [AIMessage(content="仍需查询", tool_calls=[
+            {"messages": [evidence, AIMessage(content="仍需查询", tool_calls=[
                 {"name": "get_profit_data", "args": {}, "id": "probe"},
             ])]},
             {"messages": [AIMessage(content="被截断的分析", response_metadata={"finish_reason": "length"})]},
@@ -209,9 +218,9 @@ class TestAgentFailureHandling(unittest.TestCase):
 
     def test_all_analysts_normalize_final_text_content_blocks(self):
         from importlib import import_module
-        from langchain_core.messages import AIMessage
+        from langchain_core.messages import AIMessage, ToolMessage
 
-        response = {"messages": [AIMessage(content=[
+        response = {"messages": [ToolMessage(content="收盘价=1250", tool_call_id="probe"), AIMessage(content=[
             {"type": "text", "text": " 财务数据已核实。 "},
             {"type": "text", "text": "风险需关注。"},
         ])]}

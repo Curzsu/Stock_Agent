@@ -23,8 +23,10 @@ def successful(value):
                          for b in content if isinstance(b, (str, dict)))
     else:
         text = str(content or '')
-    return bool(text.strip()) and not any(marker in text for marker in
-        ('Error:', '错误', '超时', '未找到', '出错', 'No data', 'not available',
+    text = text.strip().casefold()
+    return text not in {'', '[]', '{}', 'null', 'none'} and not any(marker in text for marker in
+        ('error:', '错误', '超时', '未找到', '出错', 'no data', 'not available',
+         '查询失败', '获取失败', '取数失败', '无数据', '未能取得数据', '无有效数据',
          '安全验证', '无法获取', '没有找到', '未能获取', '未获取到', '未提供数据'))
 
 
