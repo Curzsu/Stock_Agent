@@ -5,6 +5,7 @@ export type Agent = typeof AGENTS[number];
 type StatusResponse = components['schemas']['AnalysisStatusResponse'];
 export type AgentStatus = components['schemas']['AgentDetail']['status'];
 export type AgentDetail = Partial<components['schemas']['AgentDetail']>;
+export type ResearchStep = { agent: Agent } & ReturnType<typeof agentDetails>;
 export type AnalysisSnapshot = Partial<Omit<StatusResponse, 'progress' | 'agent_details'>> & {
   progress?: Partial<Record<Agent, AgentStatus>>;
   agent_details?: Partial<Record<Agent, AgentDetail>>;
@@ -18,6 +19,14 @@ const runningSummaries: Record<Agent, string> = {
   summary: '正在交叉验证四路研究，并生成综合研判。',
 };
 
+const specialties: Record<Agent, string> = {
+  fundamental: '财务质量 · 盈利能力 · 经营韧性',
+  technical: '价格趋势 · 成交动能 · 关键区间',
+  value: '历史分位 · 行业对照 · 安全边际',
+  news: '公司公告 · 事件追踪 · 风险信号',
+  summary: '交叉验证 · 核心结论 · 风险边界',
+};
+
 export function hasRunningAgents({ progress, agent_details }: AnalysisSnapshot) {
   return AGENTS.some((agent) =>
     progress?.[agent] === 'running' || agent_details?.[agent]?.status === 'running',
@@ -25,23 +34,24 @@ export function hasRunningAgents({ progress, agent_details }: AnalysisSnapshot) 
 }
 
 export function derivePhase(snapshot: AnalysisSnapshot = {}) {
-  const { status, progress } = snapshot;
+  const { status } = snapshot;
   const running = hasRunningAgents(snapshot);
   if (status === 'completed' && !running) return 'completed';
   if (status === 'degraded' && !running) return 'degraded';
   if (status === 'error') return 'error';
   if (status === 'interrupted') return 'interrupted';
-  if (progress?.summary === 'running') return 'summarizing';
+  if (agentDetails(snapshot, 'summary').status === 'running') return 'summarizing';
   if (running && (status === 'completed' || status === 'degraded')) return 'running';
-  if (AGENTS.some((agent) => progress?.[agent] === 'completed')) return 'partial';
+  if (AGENTS.some((agent) => agentDetails(snapshot, agent).status === 'completed')) return 'partial';
   return status === 'running' || running ? 'running' : 'starting';
 }
 
 export function agentSummary(agent: Agent, detail: AgentDetail = {}) {
   if (detail.summary) return detail.summary;
-  if (detail.status === 'failed' && detail.error) return detail.error;
+  if (detail.status === 'failed') return detail.error || (agent === 'summary' ? '未能生成综合研判。' : '本次分析未能完成。');
+  if (detail.status === 'completed') return agent === 'summary' ? '综合研判已生成，可查看完整报告。' : '本项分析已完成。';
   if (detail.status === 'running') return runningSummaries[agent];
-  return agent === 'summary' ? '四路研究完成后，将在此生成综合结论。' : '等待研究任务进入队列。';
+  return specialties[agent];
 }
 
 export function agentDetails(snapshot: AnalysisSnapshot, agent: Agent) {

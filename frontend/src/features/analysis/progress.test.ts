@@ -24,10 +24,9 @@ it('keeps the workbench order and phase decisions consistent with the current pa
   }
 });
 
-it('shows the existing summary, execution error and waiting copy in that order', () => {
+it('preserves the summary, execution error and running copy in that order', () => {
   for (const agent of AGENTS) {
     for (const detail of [
-      {},
       { status: 'running' },
       { status: 'failed', error: '数据不可用' },
       { status: 'failed', summary: '已有摘要', error: '数据不可用' },
@@ -35,4 +34,22 @@ it('shows the existing summary, execution error and waiting copy in that order',
       expect(agentSummary(agent, detail)).toBe(legacy.agentSummaryForStatus(agent, detail));
     }
   }
+});
+
+it('introduces each specialty while the analysts are waiting', () => {
+  expect(new Set(AGENTS.map((agent) => agentSummary(agent))).size).toBe(AGENTS.length);
+});
+
+it('uses individual statuses when the progress map is missing or stale', () => {
+  expect(derivePhase({ status: 'running', agent_details: { value: { status: 'completed' } } })).toBe('partial');
+  expect(derivePhase({
+    status: 'running', progress: { summary: 'waiting' }, agent_details: { summary: { status: 'running' } },
+  })).toBe('summarizing');
+});
+
+it('does not describe completed or failed work as waiting when no preview is available', () => {
+  expect(agentSummary('technical', { status: 'completed' })).toBe('本项分析已完成。');
+  expect(agentSummary('summary', { status: 'completed' })).toContain('可查看完整报告');
+  expect(agentSummary('news', { status: 'failed' })).toContain('未能完成');
+  expect(agentSummary('summary', { status: 'failed' })).toContain('未能生成');
 });
