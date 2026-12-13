@@ -19,14 +19,16 @@ const phaseLabels: Record<ReturnType<typeof derivePhase>, string> = {
   interrupted: '研究已中断',
 };
 
-function ElapsedTime({ start, end, stopped }: { start?: string | null; end?: string | null; stopped: boolean }) {
+function ElapsedTime({ start, end, idle = 0, stopped }: {
+  start?: string | null; end?: string | null; idle?: number; stopped: boolean;
+}) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!start || stopped) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [start, stopped]);
-  const elapsed = Math.max(0, (end ? Date.parse(end) : now) - (start ? Date.parse(start) : now));
+  const elapsed = Math.max(0, (end ? Date.parse(end) : now) - (start ? Date.parse(start) : now) - idle);
   const seconds = Number.isFinite(elapsed) ? Math.floor(elapsed / 1000) : 0;
   const label = [Math.floor(seconds / 60), seconds % 60].map((part) => String(part).padStart(2, '0')).join(':');
   return (
@@ -98,7 +100,8 @@ export function WorkbenchPage({ id, submittedQuery }: { id: string; submittedQue
         )}
         {steps && (
           <div className={styles.stats}>
-            <ElapsedTime key={snapshot?.start_time} start={snapshot?.start_time} end={snapshot?.end_time} stopped={stopped} />
+            <ElapsedTime key={snapshot?.start_time} start={snapshot?.start_time} end={snapshot?.end_time}
+              idle={snapshot?.idle_ms} stopped={stopped} />
             <ProgressStrip steps={steps} />
           </div>
         )}

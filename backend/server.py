@@ -77,7 +77,10 @@ from src.utils.pdf_styles import extract_report_rating
 # Import shared stock info extractor (P2-3: 合并 main.py 与 server.py 两套 extract_stock_info)
 from src.utils.stock_extractor import extract_stock_info, COMPANY_CODE_MAP
 from src.utils.agent_output import AGENT_RESULT_KEYS, assess_agent_result
+from src.utils.model_quota import provider_message
 from backend.market_data import fetch_stock_market
+from backend.stock_directory import DirectoryCache, active_share
+from backend.stock_resolver import ModelUnavailable, StockResolution, resolve
 from backend.accounts import (
     SESSION_ERRORS, ActiveSession, CreateUserRequest, OperatorUser, create_operator_user, disable_operator_user,
     list_operator_users, require_same_origin, require_session, require_session_write, router as session_router,
@@ -116,6 +119,7 @@ BAOSTOCK_TIMEOUT_SECONDS = float(os.getenv("BAOSTOCK_TIMEOUT_SECONDS", "30"))
 @asynccontextmanager
 async def lifespan(application: FastAPI):
     store = TaskStore.from_environment() if os.getenv("DATABASE_URL") else None
+    refresh = None
     runner = None
     started = False
     try:
@@ -128,11 +132,17 @@ async def lifespan(application: FastAPI):
                 except HTTPException:
                     print(f"Warning: unfinished report cleanup for {entry['id']}")
         application.state.task_store = store
+        directory = DirectoryCache()
+        application.state.directory = directory
+        await asyncio.to_thread(directory.load)
+        refresh = asyncio.create_task(directory.maintain())
         started = True
         yield
     finally:
         try:
             if started:
+                refresh.cancel()
+                await asyncio.gather(refresh, return_exceptions=True)
                 if pending_admissions:
                     await asyncio.gather(*pending_admissions, return_exceptions=True)
                 jobs = tuple(managed_jobs)
@@ -168,7 +178,7 @@ app.include_router(session_router)
 async def mark_private_responses(request: Request, call_next):
     response = await call_next(request)
     path = request.url.path
-    if path in {"/api/session", "/api/analyze", "/api/history"} or path.startswith((
+    if path in {"/api/session", "/api/analyze", "/api/history", "/api/stocks/resolve"} or path.startswith((
         "/api/status/", "/api/analysis/", "/api/result/", "/api/report-pdf/", "/api/history/",
         "/api/ops/", "/api/config", "/api/session/",
     )):
@@ -476,6 +486,7 @@ class AnalysisStatus(BaseModel):
     progress: Dict[str, str]  # agent_name -> status
     start_time: Optional[str] = None
     end_time: Optional[str] = None
+    idle_ms: int = 0
     result: Optional[Dict[str, Any]] = None
     error: Optional[str] = None
     query: Optional[str] = None
@@ -635,7 +646,16 @@ TaskStorage = Annotated[TaskStore | None, Depends(get_task_store)]
 
 def public_analysis_error(session: AnalysisStatus) -> str | None:
     error = session.error
+    if session.status == "error" and all(
+        session.agent_details[key]["status"] == "failed" for key in RETRYABLE_AGENTS
+    ):
+        causes = {provider_message(session.agent_details[key].get("error")) for key in RETRYABLE_AGENTS}
+        if len(causes) == 1 and None not in causes:
+            return f"四项分析均未完成，未生成综合研判。{causes.pop()}"
+        return "四项分析均未完成。请先重试一项分析，成功后将自动生成综合研判。"
     if error and error.startswith("汇总报告生成失败"):
+        if message := provider_message(error):
+            return f"汇总未完成，已保留分析结果。{message}"
         return "汇总报告生成失败，可重试汇总（已完成的分析会保留）。"
     if error and error.startswith("行情数据服务（baostock）"):
         return error.partition("：")[0]
@@ -643,8 +663,17 @@ def public_analysis_error(session: AnalysisStatus) -> str | None:
 
 
 def public_agent_details(session: AnalysisStatus) -> dict:
+    def safe_error(key, detail):
+        if not detail.get("error"):
+            return None
+        if message := provider_message(detail["error"]):
+            return message
+        if key == "summary":
+            return "汇总未完成，可重试综合研判。" if session.partial_results else "暂无可汇总的分析结果。"
+        return "该维度未取得有效结果，请稍后重试。"
+
     return {
-        key: {**detail, "error": "该维度未取得有效结果，可在研究结束后重试。" if detail.get("error") else None}
+        key: {**detail, "error": safe_error(key, detail)}
         for key, detail in session.agent_details.items()
     }
 
@@ -840,6 +869,8 @@ def verify_stock_code_exists(stock_code: str) -> tuple:
         row = rs.get_row_data()
         if 'code' in rs.fields and row[rs.fields.index('code')] != stock_code:
             raise BaostockDataError("行情服务返回的股票代码与请求不一致")
+        if not active_share(rs.fields, row):
+            return False, None
         name = row[rs.fields.index('code_name')] if 'code_name' in rs.fields else None
         return True, name
     return False, None
@@ -875,7 +906,7 @@ async def run_analysis_workflow(analysis_id: str, query: str):
                 return
 
         # 校验：纯数字股票代码的格式合法性（A股首位只能是0/3/6）
-        if stock_code and stock_code.isdigit() and stock_code[0] not in ('0', '3', '6'):
+        if not re.fullmatch(r"[036][0-9]{5}", stock_code):
             fail_analysis_session(session, f"股票代码「{stock_code}」不是有效的A股代码。沪市以6开头，深市以0或3开头。")
             return
 
@@ -996,6 +1027,20 @@ async def run_analysis_workflow(analysis_id: str, query: str):
 # API Endpoints
 # ============================================================================
 
+class ResolveRequest(BaseModel):
+    query: str = Field(min_length=2, max_length=120)
+
+
+@app.post("/api/stocks/resolve", response_model=StockResolution, responses=SESSION_ERRORS)
+async def resolve_stock(body: ResolveRequest, request: Request, principal: ActiveSession = Depends(require_session_write)):
+    try:
+        return await asyncio.wait_for(resolve(body.query, request.app.state.directory.index), timeout=15)
+    except ModelUnavailable:
+        raise HTTPException(503, "智能纠错暂不可用，请输入证券简称或六位股票代码。") from None
+    except (BaostockDataError, OSError, asyncio.TimeoutError):
+        raise HTTPException(503, "证券目录暂不可用，请稍后重试。") from None
+
+
 @app.post("/api/analyze", response_model=AnalysisCreated, responses={**STORAGE_ERRORS, **ADMISSION_ERRORS})
 async def start_analysis(
     request: AnalyzeRequest, principal: ActiveSession = Depends(require_session_write), store: TaskStorage = None,
@@ -1050,6 +1095,7 @@ async def get_analysis_status(session: AnalysisStatus = Depends(require_owned_an
         "progress": session.progress,
         "start_time": session.start_time,
         "end_time": session.end_time,
+        "idle_ms": session.idle_ms,
         "error": public_analysis_error(session),
         "agent_details": public_agent_details(session),
         "current_task": session.current_task,
@@ -1086,6 +1132,11 @@ def prepare_analysis_retry(session: AnalysisStatus, agent_key: str) -> None:
         raise HTTPException(status_code=409, detail="Analysis fragments are not ready for synthesis")
 
     mark_agent_status(session, agent_key, "running")
+    if session.end_time:
+        # A manual retry is part of the original task, but idle time is not work.
+        previous_end = datetime.fromisoformat(session.end_time)
+        resumed = datetime.fromisoformat(session.agent_details[agent_key]["started_at"])
+        session.idle_ms += max(0, round((resumed - previous_end).total_seconds() * 1000))
     session.status = "running"
     session.error = None
     session.end_time = None

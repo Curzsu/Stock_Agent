@@ -43,6 +43,11 @@ async function stubSessions(context: BrowserContext) {
       return user && Date.now() < expiresAt ? route.fulfill({ json: session() })
         : route.fulfill({ status: 401, json: { detail: '请登录' } });
     }
+    if (pathname === '/api/stocks/resolve') {
+      return route.fulfill({ json: { status: 'resolved', message: '', candidates: [
+        { name: '贵州茅台', code: '600519', market: 'SH' },
+      ] } });
+    }
     if (pathname === '/api/result/alice-task') {
       reportReads++;
       if (user === 'alice') {
@@ -236,7 +241,7 @@ test('home search opens a login dialog and keeps the stock query after sign-in',
     page.waitForRequest((request) => new URL(request.url()).pathname === '/api/analyze'),
     search.press('Enter'),
   ]);
-  expect(analysis.postDataJSON()).toEqual({ query: '600519' });
+  expect(analysis.postDataJSON()).toEqual({ query: '贵州茅台（600519）' });
   expect(analysis.headers()['x-csrf-token']).toBe('alice-csrf');
   await signOut(page);
   await expect(search).toHaveValue('');

@@ -1,10 +1,14 @@
 """Application chat-model boundary for OpenAI-compatible providers."""
 
 from copy import deepcopy
+from functools import partial
 from urllib.parse import urlparse
 
 from langchain_openai import ChatOpenAI as _ChatOpenAI
 from langchain_core.messages import AIMessage
+from pydantic import Field, model_validator
+
+from src.utils.model_quota import paced_request
 
 
 class ChatOpenAI(_ChatOpenAI):
@@ -14,6 +18,23 @@ class ChatOpenAI(_ChatOpenAI):
     opaque originals in message metadata, then restore them on the matching call
     in the next request. Never invent a signature or disable Google's validation.
     """
+
+    quota_retries: int = Field(default=2, ge=0, exclude=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _single_retry_owner(cls, values):
+        base = values.get("base_url") or values.get("openai_api_base")
+        if urlparse(str(base)).hostname == "generativelanguage.googleapis.com":
+            # SDK retries would issue extra requests outside the shared pacer.
+            return {**values, "max_retries": 0}
+        return values
+
+    async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
+        send = partial(super()._agenerate, messages, stop=stop, run_manager=run_manager, **kwargs)
+        if not self._google_compat():
+            return await send()
+        return await paced_request(self.model_name, send, retries=self.quota_retries)
 
     def _google_compat(self):
         return urlparse(str(self.openai_api_base or "")).hostname == "generativelanguage.googleapis.com"

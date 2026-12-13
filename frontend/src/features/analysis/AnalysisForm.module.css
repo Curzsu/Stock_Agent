@@ -59,7 +59,37 @@
 .error, .pending { margin: .85rem 0 0; font-size: .875rem; }
 .error { color: var(--wb-red); }
 .pending { color: var(--wb-muted); }
+.choices {
+  margin-top: 1rem;
+  padding: 1rem 1.25rem .25rem;
+  text-align: left;
+  background: rgba(255,255,255,.72);
+  border: 1px solid rgba(106,87,48,.14);
+  border-radius: 16px;
+}
+.choices p { margin: 0 0 .75rem; color: #675b48; font-size: .875rem; }
+.choices button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: .5rem;
+  padding: .9rem 0;
+  border: none;
+  border-top: 1px solid rgba(106,87,48,.14);
+  background: transparent;
+  text-align: left;
+  font: 1rem/1.6 var(--wb-sans);
+  color: var(--wb-ink);
+  cursor: pointer;
+}
+.choices small { margin-left: .75rem; color: #66645f; font-variant-numeric: tabular-nums; }
+.choices button span:last-child { color: #205c49; font-size: .875rem; white-space: nowrap; }
+.choices button:hover span:last-child { text-decoration: underline; text-underline-offset: .25rem; }
+.choices button:disabled { opacity: .6; cursor: wait; }
+.submit:disabled { cursor: default; }
 @media (max-width: 430px) {
+  .choices small { display: block; margin-left: 0; }
   .input { padding-inline: 1rem; font-size: 1rem; }
   .hints { gap: .5rem; }
   .hints button { padding-inline: .75rem; }

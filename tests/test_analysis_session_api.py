@@ -59,6 +59,51 @@ class TestAnalysisSessionApi(unittest.TestCase):
     def tearDown(self):
         server.analysis_sessions.clear()
 
+    def test_resolve_is_private_and_does_not_create_a_task(self):
+        from backend.stock_directory import Directory
+        cache = server.DirectoryCache()
+        cache.index = Directory({"605499": "东鹏饮料"})
+        with patch.object(server.app.state, "directory", cache, create=True), patch.object(server, "launch_job") as job:
+            data = {"query": "东鹏特饮"}
+            path = "/api/stocks/resolve"
+            self.assertEqual(self.client.post(path, json=data, headers={"X-CSRF-Token": ""}).status_code, 403)
+            response = self.client.post(path, json=data)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            self.assertEqual(response.json()["candidates"], [{"code": "605499", "name": "东鹏饮料", "market": "SH"}])
+            with patch.object(server, "resolve", side_effect=server.BaostockDataError("offline")):
+                self.assertEqual(self.client.post(path, json=data).status_code, 503)
+            job.assert_not_called()
+
+    def test_rate_limit_survives_snapshot_without_leaking_provider_diagnostics(self):
+        from src.utils.model_quota import RATE_LIMITED
+        self.session.partial_results.clear()
+        for key in server.RETRYABLE_AGENTS:
+            error_key = server.AGENT_RESULT_KEYS[key][1]
+            server.record_agent_result(self.session, key, {"data": {error_key: "private: " + RATE_LIMITED}})
+        server.record_agent_result(self.session, "summary", {"data": {"summary_error": "no inputs"}})
+        server.finish_analysis_session(self.session)
+        snapshot = server.task_snapshot(self.session)
+        self.assertIn(RATE_LIMITED, snapshot["error"])
+        self.assertNotIn("重试汇总", snapshot["error"])
+        self.assertEqual(snapshot["agent_details"]["news"]["error"], RATE_LIMITED)
+        self.assertIn("暂无可汇总", snapshot["agent_details"]["summary"]["error"])
+        self.assertNotIn("private:", str(snapshot))
+
+    def test_manual_retry_excludes_idle_gap_and_persists_busy_message(self):
+        from src.utils.model_quota import MODEL_BUSY
+        session = self.session
+        session.status = "degraded"
+        session.end_time = "2026-12-12T17:40:34"
+        session.agent_details["summary"]["status"] = "completed"
+        session.agent_details["value"].update(status="failed", error="private: " + MODEL_BUSY)
+        self.assertEqual(server.task_snapshot(session)["agent_details"]["value"]["error"], MODEL_BUSY)
+        with patch.object(server, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime.fromisoformat("2026-12-12T17:49:58")
+            server.prepare_analysis_retry(session, "value")
+        self.assertEqual(server.task_snapshot(session)["idle_ms"], 564000)
+        self.assertEqual(self.client.get("/api/status/session1").json()["idle_ms"], 564000)
+
     def test_status_includes_agent_details_and_current_task(self):
         response = self.client.get("/api/status/session1")
         self.assertEqual(response.status_code, 200)
