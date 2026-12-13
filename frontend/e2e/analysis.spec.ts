@@ -9,6 +9,11 @@ async function mockApi(page: Page, handle: (route: Route, path: string) => Promi
       await route.fulfill({ json: { history: [] } });
     } else if (path === '/api/session') {
       await route.fulfill({ json: { user_id: 'fixture', username: 'alice', csrf_token: 'fixture-csrf' } });
+    } else if (path === '/api/stocks/resolve') {
+      const other = route.request().postDataJSON().query === '600900';
+      await route.fulfill({ json: { status: 'resolved', message: '', candidates: [
+        { name: other ? '长江电力' : '贵州茅台', code: other ? '600900' : '600519', market: 'SH' },
+      ] } });
     } else {
       await handle(route, path);
     }
@@ -38,7 +43,7 @@ test('shows the analysis guide and expandable FAQ between the market and the cal
   await expect(answer).toBeHidden();
 });
 
-test('submits the old search form and resumes partial progress at the task URL', async ({ page }) => {
+test('resolves an exact match and resumes partial progress at the task URL', async ({ page }) => {
   let creates = 0;
   let partialReads = 0;
   await page.addInitScript(() => {
@@ -55,7 +60,7 @@ test('submits the old search form and resumes partial progress at the task URL',
       creates += 1;
       expect(route.request().method()).toBe('POST');
       expect(route.request().headers()['x-csrf-token']).toBe('fixture-csrf');
-      expect(route.request().postDataJSON()).toEqual({ query: '600519' });
+      expect(route.request().postDataJSON()).toEqual({ query: '贵州茅台（600519）' });
       await route.fulfill({ json: { analysis_id: 'research-1' } });
     } else if (path === '/api/status/research-1') {
       reads += 1;
@@ -144,6 +149,69 @@ test('reuses the submission key after a lost response and starts a new key after
   await expect.poll(() => keys.length).toBe(3);
   expect(keys[2]).toBeTruthy();
   expect(keys[2]).not.toBe(keys[0]);
+});
+
+test('keeps ambiguous queries on the homepage until the user selects a verified stock', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 760 });
+  const created: string[] = [];
+  await mockApi(page, async (route, path) => {
+    if (path === '/api/analyze') created.push(route.request().postDataJSON().query);
+    await route.fulfill({ status: 503, json: { detail: '测试结束' } });
+  });
+  await page.route('**/api/stocks/resolve', async (route) => {
+    expect(route.request().headers()['x-csrf-token']).toBe('fixture-csrf');
+    const { query } = route.request().postDataJSON();
+    await route.fulfill({ json: query === '东鹏' ? {
+      status: 'needs_confirmation', message: '请确认要分析的股票', candidates: [
+        { code: '003012', name: '东鹏控股', market: 'SZ' },
+        { code: '605499', name: '东鹏饮料', market: 'SH' },
+      ],
+    } : { status: 'unsupported_market', candidates: [], message: '目前仅支持沪深 A 股' } });
+  });
+  await page.goto('/react-preview/');
+  const input = page.getByRole('textbox');
+  const confirm = page.getByRole('button', { name: /东鹏饮料.*确认分析/ });
+  await input.fill('东鹏');
+  await input.press('Enter');
+  await expect(confirm).toBeVisible();
+  await expect(page.getByText('003012 · 深市')).toBeVisible();
+  await expect(page.getByText('605499 · 沪市')).toBeVisible();
+  expect(await confirm.evaluate(el => el.getBoundingClientRect().right)).toBeLessThanOrEqual(375);
+  await input.fill('00700');
+  await expect(confirm).toHaveCount(0);
+  await input.press('Enter');
+  await expect(page.getByRole('alert')).toHaveText('目前仅支持沪深 A 股');
+  expect(created).toEqual([]);
+  await input.fill('东鹏');
+  await input.press('Enter');
+  await confirm.click();
+  await expect(page.getByRole('alert')).toHaveText('测试结束');
+  expect(created).toEqual(['东鹏饮料（605499）']);
+});
+
+test('lets users retry analysts but not an empty synthesis after a rate limit', async ({ page }) => {
+  await mockApi(page, (route) => route.fulfill({ json: {
+    status: 'error', error: '四项分析均未完成，未生成综合研判。模型请求频率已达上限，请稍后重试。',
+    progress: { fundamental: 'failed', technical: 'failed', value: 'failed', news: 'failed', summary: 'failed' },
+    agent_details: { summary: { status: 'failed', error: '暂无可汇总的分析结果。' } },
+  } }));
+  await page.goto('/react-preview/app/analysis/limited');
+  await expect(page.getByRole('alert')).toContainText('模型请求频率已达上限');
+  await expect(page.getByText('暂无可汇总的分析结果。')).toBeVisible();
+  await expect(page.getByRole('button', { name: '重试综合研判' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^重试.*分析$/ })).toHaveCount(4);
+});
+
+test('excludes time between manual attempts and explains model overload', async ({ page }) => {
+  await mockApi(page, (route, path) => route.fulfill({ json: path.endsWith('/partial') ? { results: {} } : {
+    status: 'degraded', start_time: '2026-12-12T17:38:29', end_time: '2026-12-12T17:50:00', idle_ms: 564000,
+    progress: { fundamental: 'failed', technical: 'completed', value: 'failed', news: 'completed', summary: 'completed' },
+    agent_details: { fundamental: { status: 'failed', error: '模型服务暂时繁忙（503），请稍后重试。' } },
+  } }));
+  await page.goto('/react-preview/app/analysis/retried');
+  await expect(page.getByLabel('研究耗时 02:07')).toBeVisible();
+  await expect(page.getByText('模型服务暂时繁忙（503），请稍后重试。')).toBeVisible();
+  await expect(page.getByRole('button', { name: '重试基本面分析' })).toBeVisible();
 });
 
 test('keeps completed research visible for an interrupted task', async ({ page }) => {

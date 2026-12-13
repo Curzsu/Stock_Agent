@@ -18,6 +18,8 @@ langsmith==0.14.17
 
 # Data tools
 baostock>=0.9.3
+rapidfuzz>=3.9,<4
+pypinyin>=0.52,<1
 
 # PDF rendering uses Pandoc 3 + XeLaTeX/Tectonic (system/portable tools).
 # Windows: powershell -ExecutionPolicy Bypass -File scripts/setup_pdf.ps1

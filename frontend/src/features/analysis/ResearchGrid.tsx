@@ -95,6 +95,7 @@ export function ResearchGrid({ steps, ended, partial, retry, reportPath }: {
   const [expanded, setExpanded] = useState<Agent>();
   const opener = useRef<HTMLButtonElement>(null);
   const inputs = steps.filter(({ agent }) => agent !== 'summary');
+  const canSummarize = inputs.some(({ status }) => status === 'completed');
 
   return (
     <section className={styles.research} aria-label="研究协同台">
@@ -125,7 +126,7 @@ export function ResearchGrid({ steps, ended, partial, retry, reportPath }: {
                   {open ? '收起阶段结果' : '查看阶段结果'}
                 </button>
               )}
-              {status === 'failed' && retry && (
+              {status === 'failed' && retry && (!synthesis || canSummarize) && (
                 <button className={styles.retry} type="button" onClick={() => { void retry.retry(agent); }} disabled={Boolean(retry.pending)}>
                   {retry.pending === agent ? '正在提交重试…' : `重试${dimensionTitles[agent]}`}
                 </button>

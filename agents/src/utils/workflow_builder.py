@@ -21,6 +21,7 @@ from typing import Awaitable, Callable, Optional
 from langgraph.graph import StateGraph, END
 
 from src.utils.agent_output import AGENT_RESULT_KEYS, assess_agent_result
+from src.utils.model_quota import provider_message
 from src.utils.state_definition import AgentState
 from src.utils.observability import invoke_agent
 
@@ -107,7 +108,11 @@ def _wrap(agent, agent_key, progress_callback, result_callback):
             result = result if isinstance(result, dict) else {}
             data = result.get("data")
             _, error = assess_agent_result(agent_key, data)
-            if error is None:
+            # A provider failure has exhausted turn-level retries. Replaying the
+            # whole node would discard tool results and consume more quota.
+            if error is None or provider_message(error) or (
+                agent_key == "summary" and error.startswith("四路分析均未获得有效结果")
+            ):
                 break
             if attempt == 1 and progress_callback is not None:
                 await progress_callback(agent_key, "retrying")

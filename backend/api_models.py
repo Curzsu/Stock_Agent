@@ -37,6 +37,7 @@ class AnalysisStatusResponse(BaseModel):
     agent_details: dict[str, AgentDetail]
     start_time: str | None
     end_time: str | None
+    idle_ms: int = 0
     error: str | None
     current_task: str | None
     company_name: str | None

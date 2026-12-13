@@ -435,7 +435,7 @@ async def summary_agent(state: AgentState) -> Dict[str, Any]:
             # 使用ChatOpenAI模型
             # 延迟导入：langchain_openai 会拉起 torch/transformers（约 12s），
             # 仅在走 API 路径时才需要，避免模块导入阶段就加载重依赖
-            from langchain_openai import ChatOpenAI
+            from src.utils.chat_model import ChatOpenAI
             logger.info(f"{WAIT_ICON} SummaryAgent: Creating ChatOpenAI with model {model_name}")
             llm = ChatOpenAI(
                 model=model_name,

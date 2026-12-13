@@ -57,6 +57,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/stocks/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve Stock */
+        post: operations["resolve_stock_api_stocks_resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/analyze": {
         parameters: {
             query?: never;
@@ -671,6 +688,11 @@ export interface components {
             start_time: string | null;
             /** End Time */
             end_time: string | null;
+            /**
+             * Idle Ms
+             * @default 0
+             */
+            idle_ms?: number;
             /** Error */
             error: string | null;
             /** Current Task */
@@ -987,6 +1009,11 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** ResolveRequest */
+        ResolveRequest: {
+            /** Query */
+            query: string;
+        };
         /** SessionResponse */
         SessionResponse: {
             /**
@@ -1003,6 +1030,18 @@ export interface components {
              * Format: date-time
              */
             expires_at: string;
+        };
+        /** StockCandidate */
+        StockCandidate: {
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+            /**
+             * Market
+             * @enum {string}
+             */
+            market: "SH" | "SZ";
         };
         /** StockCandle */
         StockCandle: {
@@ -1037,6 +1076,18 @@ export interface components {
             quote: components["schemas"]["MarketQuote"];
             /** Candles */
             candles: components["schemas"]["StockCandle"][];
+        };
+        /** StockResolution */
+        StockResolution: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "resolved" | "needs_confirmation" | "not_found" | "unsupported_market";
+            /** Candidates */
+            candidates: components["schemas"]["StockCandidate"][];
+            /** Message */
+            message: string;
         };
         /** ValidationError */
         ValidationError: {
@@ -1359,6 +1410,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    resolve_stock_api_stocks_resolve_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-CSRF-Token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockResolution"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
             /** @description Service Unavailable */

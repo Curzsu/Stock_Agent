@@ -26,6 +26,7 @@ class TestAnonymousAccess(unittest.TestCase):
     def test_private_routes_require_a_session_and_disable_caching(self):
         with client() as browser:
             for method, path, kwargs in (
+                ("POST", "/api/stocks/resolve", {"json": {"query": "东鹏特饮"}}),
                 ("POST", "/api/analyze", {"json": {"query": "600519"}}),
                 ("GET", "/api/status/missing", {}),
                 ("GET", "/api/history", {}),
@@ -45,6 +46,7 @@ class TestAnonymousAccess(unittest.TestCase):
         schema = server.app.openapi()
         for path, method, model in (
             ("/api/analyze", "post", "AnalysisCreated"),
+            ("/api/stocks/resolve", "post", "StockResolution"),
             ("/api/status/{analysis_id}", "get", "AnalysisStatusResponse"),
             ("/api/analysis/{analysis_id}/partial", "get", "AnalysisPartial"),
             ("/api/analysis/{analysis_id}/retry/{agent_key}", "post", "AnalysisRetry"),

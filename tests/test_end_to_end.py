@@ -179,12 +179,10 @@ def _patch_summary(report_content=SUMMARY_REPORT, report_message=None, model_con
     summary_agent 里是 `llm = ChatOpenAI(...)` 调用形式，故用一个 callable
     工厂替换 ChatOpenAI：每次被「调用」就返回一个假 llm。
 
-    注意：ChatOpenAI 现为 API 分支内的延迟导入（from langchain_openai import
-    ChatOpenAI），不再是 summary_agent 的模块级属性，因此 patch 其源头
-    langchain_openai.ChatOpenAI。
+    汇总和分析共用带限流的模型封装，API 分支内延迟导入。
     """
     from src.utils import pdf_converter
-    import langchain_openai
+    from src.utils import chat_model
 
     llm_calls = []
 
@@ -193,7 +191,7 @@ def _patch_summary(report_content=SUMMARY_REPORT, report_message=None, model_con
             model_configs.append(kwargs)
         return _make_fake_llm(report_content=report_content, llm_calls=llm_calls, report_message=report_message)
 
-    p1 = patch.object(langchain_openai, "ChatOpenAI", new=fake_chat_openai_factory)
+    p1 = patch.object(chat_model, "ChatOpenAI", new=fake_chat_openai_factory)
     p1.start()
 
     p2 = patch.object(pdf_converter, "generate_pdf_background", _fake_generate_pdf_background)
@@ -386,7 +384,7 @@ class TestEndToEnd(unittest.TestCase):
 
         patchers, _ = _patch_summary()
         try:
-            with patch("langchain_openai.ChatOpenAI") as factory:
+            with patch("src.utils.chat_model.ChatOpenAI") as factory:
                 factory.return_value.ainvoke = invoke
                 result = asyncio.run(summary_agent(_make_summary_state()))
                 self.assertGreater(factory.call_args.kwargs["max_tokens"], 5000)
