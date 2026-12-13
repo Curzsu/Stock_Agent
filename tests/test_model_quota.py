@@ -99,6 +99,26 @@ class ModelQuotaTests(unittest.IsolatedAsyncioTestCase):
             await model(client).ainvoke("another agent")
         self.assertEqual(starts, [0, 21, 42, 63])
 
+    def test_sdk_can_omit_error_body_from_exception_text(self):
+        request = httpx.Request("POST", "https://example.invalid")
+        daily = {"details": [{"violations": [{"quotaId": "RequestsPerDayPerProject"}]}]}
+        for payload, body, expected in (
+            ([{"error": {"message": "Requests per day exceeded"}}], None, None),
+            ({"error": daily}, None, None),
+            (None, {"code": "insufficient_quota"}, None),
+            (None, {"details": [{"retryDelay": "12.5s"}]}, 13.5),
+            ([{"error": {"message": "Please retry in 59.63s", "details": [{"retryDelay": "59s"}]}}], None, 60.63),
+        ):
+            with self.subTest(payload=payload, body=body):
+                response = httpx.Response(429, request=request, json=payload)
+                exc = quota.RateLimitError("Error code: 429", response=response, body=body)
+                self.assertEqual(quota.retry_delay(exc), expected)
+
+    def test_text_fallback_for_non_json_errors(self):
+        response = httpx.Response(429, request=httpx.Request("POST", "https://example.invalid"), text="busy")
+        exc = quota.RateLimitError("Please retry in 8s", response=response, body=None)
+        self.assertEqual(quota.retry_delay(exc), 9)
+
     async def test_permanent_quota_does_not_retry(self):
         calls = []
 

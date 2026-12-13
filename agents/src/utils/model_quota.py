@@ -25,13 +25,36 @@ def provider_message(error):
     return None
 
 
+def _error_fields(data):
+    """Read both Gemini's array envelope and the SDK's unwrapped error object."""
+    if isinstance(data, list):
+        for item in data:
+            yield from _error_fields(item)
+    elif isinstance(data, dict):
+        for key, value in data.items():
+            if key in {"error", "details", "violations"}:
+                yield from _error_fields(value)
+            elif key in {"message", "code", "type", "description", "quotaId", "retryDelay"} and isinstance(value, str):
+                yield key, value
+
+
 def retry_delay(exc: APIStatusError, default: float = 60.0) -> float | None:
-    """Google's OpenAI-compatible response may wrap the error in a JSON array."""
-    message = str(exc).lower()
+    """SDK exception text may omit the quota reason and provider retry interval."""
+    try:
+        fields = list(_error_fields(exc.response.json()))
+    except ValueError:
+        fields = []
+    if not fields:
+        fields = list(_error_fields(exc.body))
+    messages = [value for key, value in fields if key != "retryDelay"]
+    message = (" ".join(messages) or str(exc)).lower()
     if isinstance(exc, RateLimitError) and re.search(r"per day|perday|daily|insufficient_quota|limit:\s*0\b", message):
         return None
     delays = re.findall(r"""(?:retry in\s+|retrydelay['"]?\s*:\s*['"])(\d+(?:\.\d+)?)s""", message)
     header = exc.response.headers.get("retry-after", "").strip()
+    for key, value in fields:
+        if key == "retryDelay" and re.fullmatch(r"\d+(?:\.\d+)?s", value):
+            delays.append(value[:-1])
     if re.fullmatch(r"\d+(?:\.\d+)?", header):
         delays.append(header)
     # RetryInfo truncates fractional seconds. Do not race the provider's reset boundary.
