@@ -32,7 +32,7 @@
 ### 1. 安装依赖并构建前端
 
 ```bash
-git clone --branch v2.0 https://github.com/Curzsu/Stock_Agent.git
+git clone --branch v3.0 https://github.com/Curzsu/Stock_Agent.git
 cd Stock_Agent
 python -m venv venv
 ```
