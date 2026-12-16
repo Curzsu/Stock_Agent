@@ -22,6 +22,9 @@
   text-decoration: none;
 }
 .historyLink:hover { background: rgba(73,111,92,.16); }
+.loadMore { margin-top: 24px; text-align: center; }
+.loadMore button { border: 0; cursor: pointer; font: inherit; }
+.loadMore button:disabled { cursor: wait; opacity: .65; }
 .pager {
   display: inline-flex;
   flex: none;

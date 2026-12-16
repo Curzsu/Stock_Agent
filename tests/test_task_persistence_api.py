@@ -97,6 +97,35 @@ class TestTaskPersistenceApi(unittest.TestCase):
             time.sleep(0.025)
         self.fail(f"Expected {expected}, got {response.json()['status']}")
 
+    def test_history_pages_break_timestamp_ties_and_scope_the_cursor_to_the_owner(self):
+        async def fail_task(task_id, _query):
+            server.analysis_sessions[task_id].status = "error"
+
+        with TestClient(server.app, base_url=ORIGIN, client=("127.0.0.1", 50000)) as manager:
+            alice = self.browser("alice", manager)
+            bob = self.browser("bob", manager)
+            with patch.object(server, "run_analysis_workflow", fail_task):
+                seed = self.submit(alice, "history").json()["analysis_id"]
+                self.wait_status(alice, seed, "error")
+                other = self.submit(bob, "other").json()["analysis_id"]
+                self.wait_status(bob, other, "error")
+            ids = sorted([seed] + [uuid4().hex for _ in range(11)])
+            with psycopg.connect(self.database_url) as conn:
+                conn.execute("""
+                    INSERT INTO analysis_tasks (id, owner_id, config_version_id, query, status, snapshot, created_at)
+                    SELECT item, owner_id, config_version_id, query, status, snapshot, created_at
+                    FROM analysis_tasks CROSS JOIN unnest(%s::text[]) AS item WHERE id = %s
+                """, ([key for key in ids if key != seed], seed))
+            first = alice.get("/api/history").json()
+            self.assertEqual([item["analysis_id"] for item in first["history"]], ids[2:])
+            self.assertEqual(first["next_cursor"], ids[2])
+            self.assertEqual(alice.get("/api/history", params={"before": other}).json()["history"], [])
+            self.assertEqual(alice.delete(f"/api/history/{ids[2]}").status_code, 200)
+            second = alice.get("/api/history", params={"before": first["next_cursor"]}).json()
+            self.assertEqual([item["analysis_id"] for item in second["history"]], ids[:2])
+            self.assertIsNone(second["next_cursor"])
+            self.assertEqual(alice.get("/api/history").json()["next_cursor"], ids[1])
+
     def test_concurrent_duplicate_reserves_one_task_and_limits_both_owners(self):
         with TestClient(server.app, base_url=ORIGIN, client=("127.0.0.1", 50000)) as manager:
             alice = self.browser("alice", manager)

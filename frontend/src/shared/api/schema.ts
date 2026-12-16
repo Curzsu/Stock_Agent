@@ -223,7 +223,7 @@ export interface paths {
         };
         /**
          * Get Analysis History
-         * @description Get list of recent analyses (including running tasks)
+         * @description Fetch older analyses using next_cursor as before. Each page is oldest first.
          */
         get: operations["get_analysis_history_api_history_get"];
         put?: never;
@@ -584,6 +584,8 @@ export interface components {
         AnalysisHistory: {
             /** History */
             history: components["schemas"]["HistoryItem"][];
+            /** Next Cursor */
+            next_cursor: string | null;
         };
         /** AnalysisPartial */
         AnalysisPartial: {
@@ -2092,7 +2094,9 @@ export interface operations {
     };
     get_analysis_history_api_history_get: {
         parameters: {
-            query?: never;
+            query?: {
+                before?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2124,6 +2128,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
             /** @description Internal Server Error */

@@ -84,6 +84,7 @@ class HistoryItem(BaseModel):
 
 class AnalysisHistory(BaseModel):
     history: list[HistoryItem]
+    next_cursor: str | None
 
 
 class OperatorTask(HistoryItem):

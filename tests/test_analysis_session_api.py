@@ -59,6 +59,20 @@ class TestAnalysisSessionApi(unittest.TestCase):
     def tearDown(self):
         server.analysis_sessions.clear()
 
+    def test_history_pages_are_private_and_stable_across_inserts(self):
+        for index in range(2, 13):
+            key = f"session{index}"
+            server.analysis_sessions[key] = self.session.model_copy(update={"analysis_id": key})
+        server.analysis_sessions["other"] = self.session.model_copy(update={"analysis_id": "other", "owner_id": uuid4()})
+        first = self.client.get("/api/history").json()
+        self.assertEqual([row["analysis_id"] for row in first["history"]], [f"session{i}" for i in range(3, 13)])
+        self.assertEqual(first["next_cursor"], "session3")
+        server.analysis_sessions["new"] = self.session.model_copy(update={"analysis_id": "new"})
+        second = self.client.get("/api/history", params={"before": first["next_cursor"]}).json()
+        self.assertEqual([row["analysis_id"] for row in second["history"]], ["session1", "session2"])
+        self.assertIsNone(second["next_cursor"])
+        self.assertEqual(self.client.get("/api/history?before=other").json()["history"], [])
+
     def test_resolve_is_private_and_does_not_create_a_task(self):
         from backend.stock_directory import Directory
         cache = server.DirectoryCache()

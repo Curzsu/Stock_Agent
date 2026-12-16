@@ -1241,25 +1241,46 @@ async def download_report_pdf(session: AnalysisStatus = Depends(require_owned_an
         content_disposition_type="attachment" if attachment else "inline",
     )
 
-@app.get("/api/history", response_model=AnalysisHistory, responses=STORAGE_ERRORS)
-async def get_analysis_history(principal: Annotated[ActiveSession, Depends(require_session)], store: TaskStorage):
-    """Get list of recent analyses (including running tasks)"""
-    if store is not None:
-        return {"history": await task_db_call(store.history, principal.user_id)}
+HISTORY_PAGE_SIZE = 10
+
+
+def memory_history(owner_id: UUID, before: str | None, limit: int):
     history = []
-    owned = [session for session in analysis_sessions.values() if session.owner_id == principal.user_id]
-    for session in owned[-10:]:
-        entry = {
+    for session in reversed(analysis_sessions.values()):
+        if session.owner_id != owner_id:
+            continue
+        if before is not None:
+            if session.analysis_id == before:
+                before = None
+            continue
+        history.append({
             "analysis_id": session.analysis_id,
             "company_name": (session.result and session.result.get("company_name")) or session.company_name or session.query or "Unknown",
             "stock_code": (session.result and session.result.get("stock_code")) or "",
             "analysis_date": (session.result and session.result.get("analysis_date")) or session.start_time or "",
             "status": session.status,
             "api_profile": session.api_profile,
-        }
-        history.append(entry)
+        })
+        if len(history) == limit:
+            break
+    return history
 
-    return {"history": history}
+
+@app.get("/api/history", response_model=AnalysisHistory, responses=STORAGE_ERRORS)
+async def get_analysis_history(
+    principal: Annotated[ActiveSession, Depends(require_session)], store: TaskStorage,
+    before: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
+):
+    """Fetch older analyses using next_cursor as before. Each page is oldest first."""
+    limit = HISTORY_PAGE_SIZE + 1
+    if store is not None:
+        rows = await task_db_call(store.history, principal.user_id, before, limit)
+    else:
+        rows = memory_history(principal.user_id, before, limit)
+    page = rows[:HISTORY_PAGE_SIZE]
+    cursor = page[-1]["analysis_id"] if len(rows) > HISTORY_PAGE_SIZE else None
+    return {"history": page[::-1], "next_cursor": cursor}
+
 
 LOCAL_DELETE = [Depends(require_local_history_access)]
 

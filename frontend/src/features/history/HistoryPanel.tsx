@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type InfiniteData, useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { HttpError } from '../../shared/api/getJson';
@@ -8,6 +8,7 @@ import { historyKey, privateJson, taskKey, usePrivateSession } from '../session/
 import styles from './HistoryPanel.module.css';
 
 type HistoryItem = components['schemas']['HistoryItem'];
+type HistoryPage = components['schemas']['AnalysisHistory'];
 
 const labels = {
   pending: '等待中', running: '分析中', completed: '已完成', degraded: '部分完成', error: '出错', interrupted: '已中断',
@@ -43,12 +44,15 @@ export function HistoryPanel({ standalone = false, reveal = false }: { standalon
   const userId = scope.session.user_id;
   const client = useQueryClient();
   const queryKey = historyKey(userId);
-  const history = useQuery({
-    queryKey,
-    queryFn: async ({ signal }) => {
-      const data = await privateJson<components['schemas']['AnalysisHistory']>(scope, '/api/history', { signal });
-      return Array.isArray(data?.history) ? data.history.slice().reverse() : [];
+  const history = useInfiniteQuery({
+    queryKey: [...queryKey, standalone ? 'all' : 'recent'],
+    initialPageParam: null as string | null,
+    queryFn: ({ signal, pageParam }) => {
+      const query = pageParam ? `?before=${encodeURIComponent(pageParam)}` : '';
+      return privateJson<HistoryPage>(scope, `/api/history${query}`, { signal });
     },
+    getNextPageParam: (page) => page.next_cursor,
+    select: (data) => data.pages.flatMap((page) => page.history.slice().reverse()),
     retry: false,
   });
   const items = history.data;
@@ -72,7 +76,12 @@ export function HistoryPanel({ standalone = false, reveal = false }: { standalon
     onSuccess: async (_, id) => {
       await client.cancelQueries({ queryKey });
       if (scope.signal.aborted) return;
-      client.setQueryData<HistoryItem[]>(queryKey, (previous) => previous?.filter((item) => item.analysis_id !== id));
+      client.setQueriesData<InfiniteData<HistoryPage>>({ queryKey }, (previous) => previous && ({
+        ...previous,
+        pages: previous.pages.map((page) => ({
+          ...page, history: page.history.filter((item) => item.analysis_id !== id),
+        })),
+      }));
       client.removeQueries({ queryKey: taskKey(userId, id) });
       void client.invalidateQueries({ queryKey });
       dialog.current?.close();
@@ -118,7 +127,7 @@ export function HistoryPanel({ standalone = false, reveal = false }: { standalon
         <header ref={setHeading} className={styles.header}>
           <div className={styles.titleGroup}>
             <Heading>历史报告</Heading>
-            {items && <span className={styles.count}>{items.length} 份报告</span>}
+            {items && <span className={styles.count}>{history.hasNextPage && (standalone ? '已加载 ' : '最近 ')}{items.length} 份报告</span>}
           </div>
           <div className={styles.controls}>
             {standalone ? <Link className={styles.historyLink} to="/">返回首页</Link> : (
@@ -134,8 +143,8 @@ export function HistoryPanel({ standalone = false, reveal = false }: { standalon
             )}
           </div>
         </header>
-        {history.error ? <p role="alert">{history.error.message} <button type="button" onClick={() => { void history.refetch(); }}>重新加载历史</button></p>
-          : !items ? <p role="status">正在读取历史…</p>
+        {history.error && !history.isFetchNextPageError && <p role="alert">{history.error.message} <button type="button" onClick={() => { void history.refetch(); }}>重新加载历史</button></p>}
+        {!items ? !history.error && <p role="status">正在读取历史…</p>
             : items.length ? (
               <ul ref={setGrid} className={standalone ? styles.list : styles.carousel}>
                 {items.map((item, index) => (
@@ -145,6 +154,15 @@ export function HistoryPanel({ standalone = false, reveal = false }: { standalon
               </ul>
             )
               : <p className={styles.empty}>暂无分析记录</p>}
+        {standalone && history.hasNextPage && (
+          <div className={styles.loadMore}>
+            {history.isFetchNextPageError && <p role="alert">{history.error.message}</p>}
+            <button type="button" className={styles.historyLink} disabled={history.isFetching}
+              onClick={() => { void history.fetchNextPage(); }}>
+              {history.isFetchingNextPage ? '正在加载…' : '加载更早的报告'}
+            </button>
+          </div>
+        )}
         {selected && (
           <dialog ref={dialog} className={styles.dialog} aria-labelledby={titleId} aria-describedby={descriptionId} data-scroll-region
             onClose={() => setSelected(undefined)} onCancel={(event) => { if (deletion.isPending) event.preventDefault(); }}>

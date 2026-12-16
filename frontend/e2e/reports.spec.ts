@@ -25,6 +25,37 @@ async function stubApi(page: Page, handle: (route: Route, path: string) => Promi
   });
 }
 
+test('full history keeps recent reports during a failed page request and loads older reports on retry', async ({ page }) => {
+  const reports = Array.from({ length: 12 }, (_, i) => ({
+    analysis_id: String(i), company_name: `标的${i}`, status: 'completed',
+  }));
+  let attempts = 0;
+  await stubApi(page, async (route, path) => {
+    if (path !== '/api/history') return route.fulfill({ status: 404 });
+    const before = new URL(route.request().url()).searchParams.get('before');
+    if (!before) return route.fulfill({ json: { history: reports.slice(2), next_cursor: '2' } });
+    expect(before).toBe('2');
+    if (++attempts === 1) return route.fulfill({ status: 503, json: { detail: '历史暂不可用' } });
+    await route.fulfill({ json: { history: reports.slice(0, 2), next_cursor: null } });
+  });
+  await page.goto(`${preview}/`);
+  const history = page.getByRole('region', { name: '历史报告' });
+  const cards = history.getByRole('listitem');
+  const more = history.getByRole('button', { name: '加载更早的报告' });
+  await expect(cards).toHaveCount(10);
+  await expect(more).toHaveCount(0);
+  await history.getByRole('link', { name: '查看全部' }).click();
+  await more.click();
+  await expect(history.getByRole('alert')).toHaveText('历史暂不可用');
+  await expect(cards).toHaveCount(10);
+  await more.click();
+  await expect(history.getByRole('heading', { level: 3 })).toHaveText(reports.map((item) => item.company_name).reverse());
+  await expect(more).toHaveCount(0);
+  await expect(cards.last().getByRole('link')).toHaveAttribute('href', /\/app\/analysis\/0\/report$/);
+  await history.getByRole('link', { name: '返回首页' }).click();
+  await expect(cards).toHaveCount(10);
+});
+
 test('deletes history reports from the homepage and full list after confirmation', async ({ page }) => {
   let reports = [
     { analysis_id: 'ongoing', company_name: '进行中标的', status: 'running' },

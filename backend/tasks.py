@@ -185,18 +185,20 @@ class TaskStore:
         with self.transaction() as conn:
             return self._restore(self._owned_row(conn, owner_id, task_id))
 
-    def history(self, owner_id):
+    def history(self, owner_id, before: str | None, limit: int):
         with self.transaction() as conn:
-            rows = conn.execute("""
+            return conn.execute("""
                 SELECT id AS analysis_id, status, snapshot->>'api_profile' AS api_profile,
                        COALESCE(NULLIF(snapshot#>>'{result,company_name}', ''),
                                 NULLIF(snapshot->>'company_name', ''), query) AS company_name,
                        COALESCE(snapshot#>>'{result,stock_code}', '') AS stock_code,
                        COALESCE(NULLIF(snapshot#>>'{result,analysis_date}', ''), snapshot->>'start_time', '') AS analysis_date
                 FROM analysis_tasks WHERE owner_id = %s AND deleted_at IS NULL
-                ORDER BY created_at DESC, id DESC LIMIT 10
-            """, (owner_id,)).fetchall()
-            return list(reversed(rows))
+                  AND (%s::text IS NULL OR (created_at, id) < (
+                      SELECT created_at, id FROM analysis_tasks WHERE owner_id = %s AND id = %s
+                  ))
+                ORDER BY created_at DESC, id DESC LIMIT %s
+            """, (owner_id, before, owner_id, before, limit)).fetchall()
 
     def operator_tasks(self, offset: int, limit: int):
         with self.transaction() as conn:
