@@ -13,7 +13,10 @@
 </p>
 
 <p align="center">
-  <img src="images-README/finex-badges.svg" alt="v3.0 分支 · LangGraph · MCP · 支持 Markdown 和 PDF 导出" />
+  <img src="images-README/finex-badges.svg" alt="v3.0 分支 · LangGraph · MCP · 支持 Markdown 和 PDF 导出" /><br />
+  <a href="https://github.com/Curzsu/Stock_Agent/actions/workflows/ci.yml?query=branch%3Av3.0"><img src="https://img.shields.io/github/actions/workflow/status/Curzsu/Stock_Agent/ci.yml?branch=v3.0&amp;style=flat-square&amp;label=CI&amp;logo=github&amp;labelColor=263538" alt="v3.0 持续集成状态" /></a>
+  <a href="https://github.com/Curzsu/Stock_Agent/commits/v3.0/"><img src="https://img.shields.io/github/last-commit/Curzsu/Stock_Agent/v3.0?style=flat-square&amp;labelColor=263538&amp;color=556974" alt="v3.0 最近提交" /></a>
+  <a href="https://deepwiki.com/Curzsu/Stock_Agent"><img src="https://img.shields.io/badge/Ask-DeepWiki-1478C8?style=flat-square&amp;labelColor=263538" alt="Ask DeepWiki" /></a>
 </p>
 
 <p align="center">
