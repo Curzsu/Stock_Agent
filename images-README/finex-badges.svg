@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="430" height="24" viewBox="0 0 430 24">
+  <title>FINEX · v3.0 分支 · LangGraph + MCP · Markdown 和 PDF 导出</title>
+  <g font-family="Arial, 'Microsoft YaHei', sans-serif" font-size="13" text-anchor="middle">
+    <g fill="#263538">
+      <rect width="42" height="24"/>
+      <rect x="92" width="54" height="24"/>
+      <rect x="274" width="42" height="24"/>
+    </g>
+    <g fill="#fff">
+      <text x="21" y="16.5">分支</text>
+      <text x="119" y="16.5">技术栈</text>
+      <text x="295" y="16.5">导出</text>
+    </g>
+    <rect x="42" width="44" height="24" fill="#ffc04d"/>
+    <g fill="#e9edef">
+      <rect x="146" width="122" height="24"/>
+      <rect x="316" width="114" height="24"/>
+    </g>
+    <g fill="#202c30">
+      <text x="64" y="16.5" font-weight="bold">v3.0</text>
+      <text x="207" y="16.5">LangGraph + MCP</text>
+      <text x="373" y="16.5">Markdown / PDF</text>
+    </g>
+  </g>
+</svg>

@@ -1,14 +1,41 @@
-# FINEX · AI 股票研究工作台
-
-基于 LangGraph 与 MCP 的 A 股研究工具。输入公司名称或股票代码，由**基本面、技术面、估值和新闻**四路分析协作生成综合研报，支持在线阅读与文件导出。
-
 <p align="center">
-  <img src="images-README/image-20261102135108623.png" alt="FINEX 首页" width="520" />
+  <img src="images-README/finex.svg" width="124" alt="FINEX 微笑标志" />
 </p>
 
-![分析工作台](images-README/image-20261107115501290.png)
+<h1 align="center">FINEX</h1>
 
-![综合研究报告](images-README/image-20261107115426958.png)
+<p align="center">
+  <strong>面向沪深 A 股的 AI 研究工作台</strong>
+</p>
+
+<p align="center">
+  输入公司名称或股票代码，生成一份涵盖基本面、技术面、估值和新闻的研报。
+</p>
+
+<p align="center">
+  <img src="images-README/finex-badges.svg" alt="v3.0 分支 · LangGraph · MCP · 支持 Markdown 和 PDF 导出" />
+</p>
+
+<p align="center">
+  <a href="#快速开始"><strong>快速开始</strong></a> &nbsp;·&nbsp;
+  <a href="#界面预览">界面预览</a> &nbsp;·&nbsp;
+  <a href="#核心功能">核心功能</a> &nbsp;·&nbsp;
+  <a href="#更多文档">文档</a>
+</p>
+
+## 界面预览
+
+<p align="center">
+  <a href="images-README/image-20261107115501290.png">
+    <img src="images-README/image-20261107115501290.png" width="40%" alt="FINEX 首页，输入公司名称或股票代码" />
+  </a>
+  <a href="images-README/image-20261107115426958.png">
+    <img src="images-README/image-20261107115426958.png" width="40%" alt="上证指数行情与 K 线图" />
+  </a>
+  <a href="images-README/image-20261102135108623.png">
+    <img src="images-README/image-20261102135108623.png" width="15%" alt="中际旭创综合分析报告封面" />
+  </a>
+</p>
 
 ## 核心功能
 
