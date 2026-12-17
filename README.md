@@ -37,6 +37,20 @@
   </a>
 </p>
 
+## A 股研究示例
+
+<picture>
+  <source media="(max-width: 680px)" srcset="images-README/stock-examples-mobile.png" />
+  <img src="images-README/stock-examples.png" width="944" alt="贵州茅台 600519、比亚迪 002594、宁德时代 300750、招商银行 600036、中国平安 601318、美的集团 000333、东方财富 300059" />
+</picture>
+
+## 数据来源与新闻检索
+
+<picture>
+  <source media="(max-width: 680px)" srcset="images-README/data-sources-mobile.png" />
+  <img src="images-README/data-sources.png" width="944" alt="BaoStock 证券宝提供股票与指数行情、上市公司财务指标。通过百度新闻搜索检索公司动态，获取新闻摘要与原文链接。" />
+</picture>
+
 ## 核心功能
 
 - **股票识别** 支持沪深 A 股代码、简称、历史名称和常用品牌。输入“东鹏特饮”可直接匹配东鹏饮料，错别字和歧义名称会在首页显示候选，确认后才创建任务。
