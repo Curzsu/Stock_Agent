@@ -5,6 +5,8 @@
 import os
 import json
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime
 from typing import Dict, Any, Optional, List
 from pathlib import Path
@@ -14,12 +16,14 @@ import uuid
 class ExecutionLogger:
     """执行日志记录器"""
 
-    def __init__(self, base_log_dir: str = "logs"):
+    def __init__(self, base_log_dir: str | Path = "logs", *, analysis_id=None, retry=None):
         """
         初始化执行日志记录器
 
         Args:
             base_log_dir: 基础日志目录
+            analysis_id: Web 分析任务 ID
+            retry: 本次重试的分析维度
         """
         self.base_log_dir = Path(base_log_dir)
         self.execution_id = self._generate_execution_id()
@@ -27,7 +31,7 @@ class ExecutionLogger:
         self.start_time = time.time()
 
         # 记录执行开始信息
-        self._log_execution_start()
+        self._log_execution_start(analysis_id, retry)
 
     def _generate_execution_id(self) -> str:
         """生成唯一的执行ID"""
@@ -38,7 +42,7 @@ class ExecutionLogger:
     def _create_execution_dir(self) -> Path:
         """创建本次执行的日志目录"""
         execution_dir = self.base_log_dir / self.execution_id
-        execution_dir.mkdir(parents=True, exist_ok=True)
+        execution_dir.mkdir(parents=True, exist_ok=False)
 
         # 创建子目录
         (execution_dir / "agents").mkdir(exist_ok=True)
@@ -48,7 +52,7 @@ class ExecutionLogger:
 
         return execution_dir
 
-    def _log_execution_start(self):
+    def _log_execution_start(self, analysis_id, retry):
         """记录执行开始信息"""
         start_info = {
             "execution_id": self.execution_id,
@@ -65,6 +69,10 @@ class ExecutionLogger:
             }
         }
 
+        if analysis_id is not None:
+            start_info["analysis_id"] = analysis_id
+        if retry is not None:
+            start_info["retry"] = retry
         self._save_json(start_info, "execution_info.json")
 
     def log_agent_start(self, agent_name: str, input_data: Dict[str, Any]):
@@ -323,28 +331,40 @@ class ExecutionLogger:
             f.write(content)
 
 
-# 全局执行日志记录器实例
-_execution_logger: Optional[ExecutionLogger] = None
+_execution_logger: ContextVar[Optional[ExecutionLogger]] = ContextVar("execution_logger", default=None)
+
+
+@contextmanager
+def execution_log_scope(analysis_id: str, retry: str | None = None):
+    """在创建并行子任务前绑定独立日志，退出时恢复调用方的上下文。"""
+    parent = _execution_logger.get()
+    base_dir = parent.base_log_dir if parent is not None else "logs"
+    logger = ExecutionLogger(base_dir, analysis_id=analysis_id, retry=retry)
+    token = _execution_logger.set(logger)
+    try:
+        yield logger
+    finally:
+        _execution_logger.reset(token)
 
 
 def get_execution_logger() -> ExecutionLogger:
-    """获取全局执行日志记录器"""
-    global _execution_logger
-    if _execution_logger is None:
-        _execution_logger = ExecutionLogger()
-    return _execution_logger
+    """获取当前执行的日志记录器，兼容单独运行的 agent。"""
+    logger = _execution_logger.get()
+    return logger if logger is not None else initialize_execution_logger()
 
 
 def initialize_execution_logger(base_log_dir: str = "logs") -> ExecutionLogger:
     """初始化执行日志记录器"""
-    global _execution_logger
-    _execution_logger = ExecutionLogger(base_log_dir)
-    return _execution_logger
+    logger = ExecutionLogger(base_log_dir)
+    _execution_logger.set(logger)
+    return logger
 
 
 def finalize_execution_logger(success: bool = True, error: str = None):
     """完成执行日志记录"""
-    global _execution_logger
-    if _execution_logger:
-        _execution_logger.finalize_execution(success, error)
-        _execution_logger = None
+    logger = _execution_logger.get()
+    if logger is not None:
+        try:
+            logger.finalize_execution(success, error)
+        finally:
+            _execution_logger.set(None)

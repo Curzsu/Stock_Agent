@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.join(PROJECT_ROOT, "agents"))
 
 from backend import server
 from src.utils import pdf_converter
+from src.utils import execution_logger as logs
 
 
 class TestAnalysisSessionApi(unittest.TestCase):
@@ -58,6 +59,64 @@ class TestAnalysisSessionApi(unittest.TestCase):
 
     def tearDown(self):
         server.analysis_sessions.clear()
+
+    def test_parallel_analysis_and_retry_isolate_agent_logs(self):
+        server.analysis_sessions["session2"] = self.session.model_copy(deep=True, update={"analysis_id": "session2"})
+        directories = {}
+
+        async def exercise():
+            parent = logs.initialize_execution_logger(root)
+            first_started = asyncio.Event()
+            second_started = asyncio.Event()
+
+            async def workflow(_workflow, state):
+                marker = state["metadata"]["analysis_id"]
+                logger = logs.get_execution_logger()
+                directories[marker] = logger.execution_dir
+                if marker == "session2":
+                    await first_started.wait()
+                logger.log_agent_start("summary", {"id": marker})
+                if marker == "session1":
+                    first_started.set()
+                    await second_started.wait()
+                else:
+                    second_started.set()
+                child_logger = await asyncio.to_thread(logs.get_execution_logger)
+                child_logger.log_agent_complete("summary", {"id": marker}, 0)
+                return {"data": {"final_report": marker}}
+
+            async def retry(state):
+                logger = logs.get_execution_logger()
+                directories["retry"] = logger.execution_dir
+                logger.log_agent_start("summary", {"id": "retry"})
+                logger.log_agent_complete("summary", {"id": "retry"}, 0)
+                return {"data": {"final_report": "retry"}}
+
+            with patch.object(server, "verify_stock_code_exists", return_value=(True, "贵州茅台")), \
+                 patch.object(server, "build_workflow"), patch.object(server, "invoke_workflow", workflow):
+                await asyncio.wait_for(asyncio.gather(
+                    server.run_analysis_workflow("session1", "600519"),
+                    server.run_analysis_workflow("session2", "600519"),
+                ), timeout=5)
+            await server.retry_agent_and_summary("session1", "summary", summarizer=retry)
+            self.assertIs(logs.get_execution_logger(), parent)
+            with self.assertRaises(asyncio.CancelledError):
+                with logs.execution_log_scope("cancelled"):
+                    raise asyncio.CancelledError
+            self.assertIs(logs.get_execution_logger(), parent)
+            logs.finalize_execution_logger()
+
+        with tempfile.TemporaryDirectory() as root:
+            asyncio.run(exercise())
+            self.assertEqual(set(directories), {"session1", "session2", "retry"})
+            self.assertEqual(len(set(directories.values())), 3)
+            for marker, directory in directories.items():
+                info = json.loads((directory / "execution_info.json").read_text(encoding="utf-8"))
+                self.assertEqual(info["analysis_id"], "session1" if marker == "retry" else marker)
+                self.assertEqual(info.get("retry"), "summary" if marker == "retry" else None)
+                record = json.loads((directory / "agents/summary_execution.json").read_text(encoding="utf-8"))
+                self.assertEqual(record["input_data"]["id"], marker)
+                self.assertEqual(record["output_data"]["id"], marker)
 
     def test_history_pages_are_private_and_stable_across_inserts(self):
         for index in range(2, 13):

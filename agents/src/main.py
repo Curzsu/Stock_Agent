@@ -39,7 +39,7 @@ logging.getLogger("urllib3").setLevel(logging.ERROR)
 # 日志和状态管理相关导入
 from src.utils.logging_config import setup_logger, SUCCESS_ICON, ERROR_ICON, WAIT_ICON
 from src.utils.state_definition import AgentState
-from src.utils.execution_logger import initialize_execution_logger, finalize_execution_logger, get_execution_logger
+from src.utils.execution_logger import initialize_execution_logger, finalize_execution_logger
 
 # 股票信息提取共享模块（P2-3: 合并 main.py 与 server.py 两套 extract_stock_info）
 from src.utils.stock_extractor import extract_stock_info
@@ -348,7 +348,7 @@ async def main():
 
         # 记录错误并完成执行日志
         finalize_execution_logger(success=False, error=str(e))
-        print(f"{ERROR_ICON} 错误日志已保存到: {get_execution_logger().execution_dir}")
+        print(f"{ERROR_ICON} 错误日志已保存到: {execution_logger.execution_dir}")
     finally:
         await flush_traces()
 

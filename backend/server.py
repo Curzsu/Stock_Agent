@@ -52,6 +52,7 @@ load_dotenv(env_path, override=True)
 
 # LangGraph imports
 from src.utils.workflow_builder import build_workflow
+from src.utils.execution_logger import execution_log_scope
 from src.utils.research_scope import research_scope
 from src.utils.observability import analysis_trace, flush_traces, invoke_agent, invoke_workflow
 from langchain_openai import ChatOpenAI
@@ -399,7 +400,7 @@ async def retry_agent_and_summary(
     session = analysis_sessions[analysis_id]
     state = AgentState(messages=[], data=session.initial_data, metadata=report_metadata_for(session, retry=agent_key))
     async with research_scope():
-        with analysis_trace(state, operation="retry") as run:
+        with execution_log_scope(analysis_id, retry=agent_key), analysis_trace(state, operation="retry") as run:
             await _retry_agent_and_summary(analysis_id, agent_key, selected_agent, summarizer)
             if run is not None:
                 errors = [f"{key}: {detail.get('error') or '分析未返回有效结果'}"
@@ -999,10 +1000,11 @@ async def run_analysis_workflow(analysis_id: str, query: str):
         # 加总超时兜底：即使某个环节（LLM 调用、MCP/baostock 工具、ReAct 死循环）
         # 意外挂起，也能强制工作流结束，session 一定进入终态，前端不会永久卡住。
         # 超时后抛 TimeoutError 由下方 except 捕获置为 error。
-        final_state = await asyncio.wait_for(
-            invoke_workflow(app_workflow, initial_state),
-            timeout=WORKFLOW_TIMEOUT_SECONDS
-        )
+        with execution_log_scope(analysis_id):
+            final_state = await asyncio.wait_for(
+                invoke_workflow(app_workflow, initial_state),
+                timeout=WORKFLOW_TIMEOUT_SECONDS
+            )
 
         # Extract results
         if final_state and final_state.get("data"):
