@@ -5,6 +5,8 @@ Summary Agent: Consolidates analyses from other agents into a final report.
 import os
 import time
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any
@@ -29,6 +31,9 @@ from dotenv import load_dotenv
 load_dotenv(override=True)
 
 logger = setup_logger(__name__)
+
+# 工作线程按需启动。超时不会强制终止正在加载的模型，重试必须等它释放显存。
+_finr1_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="finr1")
 
 
 def report_filename(prefix: str, timestamp: str) -> str:
@@ -126,7 +131,7 @@ def load_finr1_model(model_path="/root/code/Finance/FinR1"):
         raise e
 
 
-def generate_report_with_finr1(model, tokenizer, prompt, max_new_tokens=5000):
+def generate_report_with_finr1(model, tokenizer, prompt, max_new_tokens=5000, *, cancel_event=None):
     """使用FinR1模型生成报告"""
 
     try:
@@ -136,11 +141,15 @@ def generate_report_with_finr1(model, tokenizer, prompt, max_new_tokens=5000):
         # 编码输入
         inputs = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=4096)
         inputs = {k: v.to(model.device) for k, v in inputs.items()}
+
+        def should_stop(input_ids, scores, **kwargs):
+            return cancel_event.is_set()
         
         # 生成预测
         with torch.no_grad():
             outputs = model.generate(
                 **inputs,
+                stopping_criteria=[should_stop] if cancel_event is not None else None,
                 max_new_tokens=max_new_tokens,
                 do_sample=True,
                 temperature=0.3,
@@ -173,6 +182,25 @@ def generate_report_with_finr1(model, tokenizer, prompt, max_new_tokens=5000):
     except Exception as e:
         logger.error(f"{ERROR_ICON} Error generating report with FinR1: {e}")
         raise e
+
+
+def _run_finr1(prompt: str, cancel_event: Event) -> str:
+    model, tokenizer = load_finr1_model()
+    if cancel_event.is_set():
+        # 加载期间调用方已超时或取消，跳过生成。
+        raise asyncio.CancelledError
+    return generate_report_with_finr1(model, tokenizer, prompt, cancel_event=cancel_event)
+
+
+async def _generate_local_report(prompt: str) -> str:
+    cancel_event = Event()
+    future = asyncio.get_running_loop().run_in_executor(_finr1_executor, _run_finr1, prompt, cancel_event)
+    try:
+        return await asyncio.wait_for(future, timeout=REACT_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError as exc:
+        raise TimeoutError(f"本地 FinR1 汇总超时（{REACT_TIMEOUT_SECONDS:g} 秒）") from exc
+    finally:
+        cancel_event.set()
 
 
 def get_model_choice():
@@ -384,9 +412,6 @@ async def summary_agent(state: AgentState) -> Dict[str, Any]:
                 "model_path": "/root/code/Finance/FinR1"
             }
 
-            # 加载FinR1模型
-            model, tokenizer = load_finr1_model()
-
             # 组合完整的提示词
             full_prompt = f"{system_prompt}\n\n{user_prompt}"
 
@@ -394,7 +419,7 @@ async def summary_agent(state: AgentState) -> Dict[str, Any]:
             llm_start_time = time.time()
 
             # 使用FinR1模型生成最终报告
-            final_report = generate_report_with_finr1(model, tokenizer, full_prompt)
+            final_report = await _generate_local_report(full_prompt)
 
             # 记录LLM交互执行时间
             llm_execution_time = time.time() - llm_start_time

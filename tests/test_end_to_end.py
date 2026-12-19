@@ -20,6 +20,7 @@ import sys
 import os
 import glob
 import asyncio
+import threading
 import unittest
 from unittest.mock import patch, MagicMock
 
@@ -223,6 +224,85 @@ class TestEndToEnd(unittest.TestCase):
                     os.remove(path)
                 except OSError:
                     pass
+
+    def test_finr1_load_and_generate_run_off_loop(self):
+        import src.agents.summary_agent as summary
+
+        threads = []
+
+        def load():
+            threads.append(threading.get_ident())
+            return object(), object()
+
+        def generate(*args, **kwargs):
+            threads.append(threading.get_ident())
+            return SUMMARY_REPORT
+
+        with patch.object(summary, "get_model_choice", return_value="local"), \
+             patch.object(summary, "load_finr1_model", load), \
+             patch.object(summary, "generate_report_with_finr1", generate), \
+             patch.object(summary, "start_pdf_generation"):
+            result = asyncio.run(summary.summary_agent(_make_summary_state()))
+        self.assertNotIn("summary_error", result["data"])
+        self.assertIn("综合分析报告", result["data"]["final_report"])
+        self.assertEqual(len(threads), 2)
+        self.assertNotIn(threading.get_ident(), threads)
+        self.assertEqual(threads[0], threads[1])
+
+    def test_finr1_timeout_signals_generation_and_discards_late_report(self):
+        import src.agents.summary_agent as summary
+
+        stopped = threading.Event()
+
+        def generate(*args, cancel_event=None):
+            if cancel_event is not None and cancel_event.wait(2):
+                stopped.set()
+            return SUMMARY_REPORT
+
+        state = _make_summary_state()
+        state["metadata"]["write_error_report"] = False
+        with patch.object(summary, "get_model_choice", return_value="local"), \
+             patch.object(summary, "REACT_TIMEOUT_SECONDS", 0.2), \
+             patch.object(summary, "load_finr1_model", return_value=(object(), object())), \
+             patch.object(summary, "generate_report_with_finr1", generate), \
+             patch.object(summary, "start_pdf_generation") as pdf:
+            result = asyncio.run(summary.summary_agent(state))
+            self.assertTrue(stopped.wait(1))
+            self.assertIn("超时", result["data"]["summary_error"])
+            self.assertNotIn("report_path", result["data"])
+            pdf.assert_not_called()
+
+    def test_cancelled_finr1_load_skips_generation_and_queue_timeout_skips_load(self):
+        import src.agents.summary_agent as summary
+
+        started = threading.Event()
+        release = threading.Event()
+
+        def load():
+            started.set()
+            release.wait(3)
+            return object(), object()
+
+        async def exercise():
+            first = asyncio.create_task(summary._generate_local_report("first"))
+            try:
+                self.assertTrue(await asyncio.to_thread(started.wait, 1))
+                first.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await first
+                with patch.object(summary, "REACT_TIMEOUT_SECONDS", 0.05):
+                    with self.assertRaisesRegex(TimeoutError, "超时"):
+                        await summary._generate_local_report("queued")
+            finally:
+                release.set()
+                # 等待工作线程处理完队列，确认取消的任务不会继续生成。
+                await asyncio.get_running_loop().run_in_executor(summary._finr1_executor, lambda: None)
+
+        with patch.object(summary, "load_finr1_model", side_effect=load) as loader, \
+             patch.object(summary, "generate_report_with_finr1") as generate:
+            asyncio.run(exercise())
+            loader.assert_called_once()
+            generate.assert_not_called()
 
     def test_full_workflow_produces_report(self):
         """完整 workflow：4 agent 都成功，summary 汇总出 final_report。"""
