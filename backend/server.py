@@ -86,6 +86,7 @@ from backend.accounts import (
     SESSION_ERRORS, ActiveSession, CreateUserRequest, OperatorUser, create_operator_user, disable_operator_user,
     list_operator_users, require_same_origin, require_session, require_session_write, router as session_router,
 )
+from backend.db import close_connection_pools
 from backend.tasks import ACTIVE_STATUSES, RunnerReplaced, TaskDatabaseError, TaskStore
 from backend.api_models import (
     AnalysisCreated, AnalysisDeleted, AnalysisHistory, AnalysisPartial, AnalysisReport,
@@ -155,6 +156,7 @@ async def lifespan(application: FastAPI):
         finally:
             if runner is not None:
                 await asyncio.to_thread(runner.close)
+            await asyncio.to_thread(close_connection_pools)
 
 
 app = FastAPI(

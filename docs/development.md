@@ -45,6 +45,7 @@ python -m backend.accounts revoke-model-version <版本ID>
 | `LANGSMITH_TRACING` | `false` | 是否启用云端追踪，还需配置密钥及目标工作区/项目（见 [追踪配置说明](langsmith.md)） |
 | `PDF_TIMEOUT_SECONDS` | `300` | PDF 排版超时（秒） |
 | `FINEX_MAX_USER_TASKS` / `FINEX_MAX_ACTIVE_TASKS` | `1` / `3` | 单账号 / 全局并发研究与重试任务上限 |
+| `FINEX_DB_POOL_MIN_SIZE` / `FINEX_DB_POOL_MAX_SIZE` / `FINEX_DB_POOL_TIMEOUT` | `1` / `10` / `10` | PostgreSQL 连接池最小/最大连接数与借用超时（秒） |
 | `FINEX_REPORT_DIR` | `agents/reports/workbench` | 报告文件持久化根目录 |
 
 ## 本机备份与恢复
