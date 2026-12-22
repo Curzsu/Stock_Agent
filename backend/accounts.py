@@ -21,6 +21,7 @@ from pwdlib import PasswordHash
 from pydantic import BaseModel, Field, SecretStr
 
 from backend.api_models import ApiError
+from backend.db import CONNECT_TIMEOUT_SECONDS, connection
 
 
 COOKIE_NAME = "finex_session"
@@ -82,7 +83,7 @@ class ActiveSession:
 
 
 def connect(database_url: str):
-    return psycopg.connect(database_url, connect_timeout=5)
+    return psycopg.connect(database_url, connect_timeout=CONNECT_TIMEOUT_SECONDS)
 
 
 def migrate(database_url: str) -> None:
@@ -121,7 +122,7 @@ def account_db():
     if not database_url:
         raise HTTPException(503, "会话数据库未配置")
     try:
-        with connect(database_url) as conn:
+        with connection(database_url) as conn:
             yield conn
     except psycopg.Error as exc:
         raise HTTPException(503, "会话数据库暂不可用") from exc

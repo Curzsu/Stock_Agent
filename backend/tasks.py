@@ -1,7 +1,7 @@
 """PostgreSQL task admission, checkpoints and private report metadata."""
 
 import os
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from backend.db import CONNECT_TIMEOUT_SECONDS, connection
 from backend.model_versions import read_version, save_version
 
 
@@ -79,7 +80,7 @@ class TaskStore:
     @contextmanager
     def transaction(self, *, startup=False):
         try:
-            with closing(psycopg.connect(self.database_url, connect_timeout=5, row_factory=dict_row)) as conn, conn.transaction():
+            with connection(self.database_url, row_factory=dict_row) as conn, conn.transaction():
                 if not startup:
                     row = conn.execute("SELECT run_id FROM task_runner WHERE singleton FOR SHARE").fetchone()
                     if row is None or row["run_id"] != self._run_id:
@@ -90,7 +91,7 @@ class TaskStore:
 
     def claim_runner(self):
         """Hold a separate connection while the single local executor is running."""
-        conn = psycopg.connect(self.database_url, connect_timeout=5, autocommit=True)
+        conn = psycopg.connect(self.database_url, connect_timeout=CONNECT_TIMEOUT_SECONDS, autocommit=True)
         try:
             claimed, = conn.execute("SELECT pg_try_advisory_lock(%s, hashtext(current_schema()))", (RUNNER_LOCK,)).fetchone()
             if not claimed:
