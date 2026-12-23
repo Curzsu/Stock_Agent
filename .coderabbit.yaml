@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+
+# 统一使用简体中文输出 PR 审查报告、摘要、代码走查与评论
+language: "zh-CN"
+
+tone_instructions: "所有 PR 审查报告、变更摘要、代码走查、行内评论与回复均必须使用简体中文，表达专业、简洁、客观，指出问题时优先说明影响并给出具体修改建议。"
+
+reviews:
+  profile: "chill"
+  high_level_summary: true
+  high_level_summary_instructions: "使用简体中文总结本次 PR 的核心变更、影响范围及潜在风险。"
+  review_status: true
+  collapse_walkthrough: false
+  changed_files_summary: true
+  sequence_diagrams: true
+  poem: false
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    drafts: false
+
+chat:
+  auto_reply: true
