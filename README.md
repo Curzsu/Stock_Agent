@@ -21,10 +21,25 @@
 
 <p align="center">
   <a href="#快速开始"><strong>快速开始</strong></a> &nbsp;·&nbsp;
+  <a href="#架构设计">架构设计</a> &nbsp;·&nbsp;
   <a href="#界面预览">界面预览</a> &nbsp;·&nbsp;
   <a href="#核心功能">核心功能</a> &nbsp;·&nbsp;
   <a href="#更多文档">文档</a>
 </p>
+
+## 架构设计
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images-README/finex-agent-architecture-dark.svg" />
+  <img src="images-README/finex-agent-architecture.svg" width="944" alt="FINEX 多智能体并行架构图：用户 → LangGraph 调度（并行扇出）→ 基本面、技术面、估值、新闻四路 ReAct 子智能体（通过 MCP 数据工具取数）→ 综合研判 Agent（Summarizer）→ Markdown/PDF 综合研报" />
+</picture>
+
+### 为什么这样设计？
+
+参照 [Google Cloud Architecture Center 的 Agentic AI 设计模式指南](https://docs.cloud.google.com/architecture/choose-design-pattern-agentic-ai-system?hl=zh-cn)，在设计 FINEX 的编排拓扑时，我们有意识地做出了以下架构权衡：
+
+- **选择「并行 Agent」而非「单 Agent」**：股票研究天然具备多视角、低耦合的特征。将基本面、技术面、估值、新闻拆分为独立子智能体并行执行，既避免了长上下文下的注意力稀释，又将多维分析耗时从串行累加压缩至单路瓶颈。
+- **选择「确定性 DAG + ReAct 节点」**：外层由 LangGraph 保证确定性的扇出/汇聚与可观测状态流转，内层由各专家通过 ReAct 自主调用 MCP 工具取数——在 **灵活性** 与 **可控成本 / 延迟** 之间取得平衡。
 
 ## 界面预览
 
@@ -60,18 +75,12 @@
 
 ## 核心功能
 
-- **股票识别** 支持沪深 A 股代码、简称、历史名称和常用品牌。输入“东鹏特饮”可直接匹配东鹏饮料，错别字和歧义名称会在首页显示候选，确认后才创建任务。
+- **股票识别**：支持沪深 A 股代码、简称、历史名称和常用品牌。输入“东鹏特饮”可直接匹配东鹏饮料，错别字和歧义名称会在首页显示候选，确认后才创建任务。
 - **四维协作研究**：基本面、技术面、估值、新闻四路并行分析并汇总研报，基于 MCP 行情、财务与新闻工具取数，支持失败自动补试与手动重试。
 - **行情与任务管理**：展示上证指数日终行情与个股历史 K 线；任务与报告持久化至 PostgreSQL，支持进度跟踪与历史报告管理。
 - **多格式导出**：支持在线阅读、导出 Markdown，以及本机排版生成含独立摘要、目录和中文样式的 PDF。
 - **账号与多档模型配置**：内置登录会话与本机运维页（`/ops`），支持管理 A–E 五套「四维分析 + 综合研判」模型组合。
 - **可选链路追踪**：按需接入 LangSmith，查看模型调用、token 用量与工具耗时。
-
-```text
-浏览器 (React) → FastAPI → LangGraph 四路分析 → 综合研判 → Markdown / PDF
-                                 ↓
-                            MCP 数据工具 (BaoStock / 新闻)
-```
 
 ## 快速开始
 
