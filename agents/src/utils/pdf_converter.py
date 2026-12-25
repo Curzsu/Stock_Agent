@@ -84,7 +84,7 @@ def _resolve_toolchain() -> tuple[str, str]:
     return pandoc, typst
 
 
-def _run_pandoc(command: list[str], *, cwd: str, timeout: float) -> None:
+def _run_pandoc(command: list[str], *, cwd: str, timeout: float) -> str:
     """Run a bounded PDF toolchain subprocess and kill its entire process tree on timeout."""
     options = (
         {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
@@ -115,6 +115,7 @@ def _run_pandoc(command: list[str], *, cwd: str, timeout: float) -> None:
         raise subprocess.CalledProcessError(process.returncode, command, stdout, stderr)
     if stderr.strip():
         logger.info("PDF build notes: %s", stderr[-4000:])
+    return stderr
 
 
 def _write_pdf_status(pdf_path: Path, status: str, message: str = "", timeout: float = 300) -> None:
@@ -225,7 +226,10 @@ def convert_md_to_pdf(
                 "--root", str(build_dir),
                 str(typst_source), str(output),
             ]
-            _run_pandoc(typst_cmd, cwd=str(build_dir), timeout=remaining)
+            notes = _run_pandoc(typst_cmd, cwd=str(build_dir), timeout=remaining) or ""
+            cjk_font = str(report.metadata.get("cjk-font") or "")
+            if cjk_font and f"unknown font family: {cjk_font.lower()}" in notes.lower():
+                raise RuntimeError(f"中文字体 {cjk_font} 不可用，请安装该字体或调整 PDF_CJK_FONT。")
 
             if not output.is_file():
                 raise RuntimeError("Typst 未生成 PDF 文件。")

@@ -184,7 +184,7 @@ Windows 安装脚本从官方 GitHub 发布页下载 Pandoc 3.13 和 Typst 0.15.
 PDF_TIMEOUT_SECONDS=300
 ```
 
-中文正文字体在 Windows 默认为 `Microsoft YaHei`（标题优先 `KaiTi`），其他平台默认为 `Noto Sans CJK SC`；自定义字体必须已安装在系统中（可通过 `typst fonts` 查看可用字体名）。
+中文正文字体在 Windows 默认为 `Microsoft YaHei`（标题优先 `KaiTi`），其他平台默认为 `Noto Sans CJK SC`；自定义字体必须已安装在系统中（Windows 便携版可在项目根目录运行 `.\.tools\pdf\typst\typst.exe fonts`，已加入 `PATH` 的环境可直接运行 `typst fonts` 查看可用字体名）。
 
 重新排版旧 Markdown 不调用模型，旧 PDF 保持原样直到手动生成。
 每次生成使用独立临时目录，仅在成功后替换成品。字体缺失、工具缺失或超时会记录失败状态，前端停止等待，不下载半成品。

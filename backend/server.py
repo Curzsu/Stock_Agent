@@ -1203,7 +1203,7 @@ def resolve_report_pdf(session: AnalysisStatus) -> str | PdfState:
         return pdf_path
     status = session.result.get("pdf_status") or get_pdf_status(report_path)["status"]
     if status == "failed":
-        return PdfState(status="failed", message="PDF 生成失败，请在本机检查 Pandoc 与 XeLaTeX/Tectonic 日志。")
+        return PdfState(status="failed", message="PDF 生成失败，请在本机检查 Pandoc 与 Typst 日志（.pdf.log）。")
     if status == "pending":
         return PdfState(status="pending", message="PDF 正在生成。")
     if pdf_file_ready(pdf_path):

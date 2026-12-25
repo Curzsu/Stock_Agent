@@ -150,6 +150,8 @@ class ReportLayoutTests(unittest.TestCase):
             r"其他绕过：$\begin{verbatim}x\end{verbatim}$，$\text{a$}$，$\text{a}$，$\text{a#1}$，$\text{a % c}$。",
             "$$\n\\openin1=secret \\readline1 to \\line\n$$",
             'Typst 注入：#read("/etc/passwd") 和 #image("secret.png")。',
+            'Typst 属性注入：[放大]{typst:text:size="99pt"} 与 [安全链接](https://example.com/report){typst:text:fill="red"}。',
+            '::: {typst:block:fill="red"}\n容器文本\n:::',
             "![行情图](http://127.0.0.1:8100/ssrf.png)",
             "![泄露](/abs/path/other.pdf)",
             "[正常来源](https://example.com/report)",
@@ -164,11 +166,11 @@ class ReportLayoutTests(unittest.TestCase):
         for dangerous in (r"\input", r"\openin", r"\csname", "^^", r"\def", "verbatim", "#1", "% c"):
             self.assertFalse(any(dangerous in item for item in math_texts), f"Unsafe math retained: {dangerous}")
         self.assertEqual(nodes(doc, "Image"), [])
-        self.assertEqual([node["c"][2][0] for node in nodes(doc, "Link")], ["https://example.com/report"])
+        self.assertEqual([node["c"][2][0] for node in nodes(doc, "Link")], ["https://example.com/report", "https://example.com/report"])
 
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json", delete=False) as meta_file:
             meta_file.write(json.dumps({
-                "title": r'A$\text{\input{meta_secret}}$B #read("meta") ![alt](http://127.0.0.1:8100/meta.png)',
+                "title": r'A$\text{\input{meta_secret}}$B #read("meta") [M]{typst:text:size="99pt"} ![alt](http://127.0.0.1:8100/meta.png)',
             }))
             meta_path = meta_file.name
         try:
@@ -181,6 +183,8 @@ class ReportLayoutTests(unittest.TestCase):
         finally:
             Path(meta_path).unlink(missing_ok=True)
         self.assertNotRegex(typst, r'(?<!\\)#(image|read)\(')
+        self.assertNotIn("99pt", typst)
+        self.assertNotIn("typst:", typst)
         self.assertIn(r"\#read(", typst)
         self.assertIn(r"\#image(", typst)
         self.assertNotIn("javascript:", typst)

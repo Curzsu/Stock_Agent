@@ -181,13 +181,8 @@ $endfor$
 )
 
 #let finex-needspace(height) = {
-  layout(avail => context {
-    let here-pos = here().position()
-    let remaining = page.height - page.margin.bottom - here-pos.y
-    if remaining < height.to-absolute() {
-      pagebreak(weak: true)
-    }
-  })
+  block(height: height, breakable: false, above: 0pt, below: 0pt)
+  v(-height, weak: false)
 }
 
 // Measure the dedicated 摘要 page before output; fail explicitly if it
@@ -280,7 +275,7 @@ $endfor$
 
 // Pandoc helper definitions
 #let horizontalRule = align(center, pencil-line(length: 55%, stroke-color: tint(finex-muted, 55%), width: 0.75pt, seed: 7))
-#let divider = if "divider" in std { horizontalRule } else { horizontalRule }
+#let divider() = horizontalRule
 
 $if(highlighting-definitions)$
 $highlighting-definitions$

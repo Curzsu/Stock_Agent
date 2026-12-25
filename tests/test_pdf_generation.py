@@ -365,6 +365,12 @@ class PdfSecurityIntegrationTests(unittest.TestCase):
                     rf"注入1：$\text{{\input{{{secret_file.as_posix()}}}}}$。",
                     "",
                     f'注入2：#read("{secret_file.as_posix()}") 与 #image("{secret_file.as_posix()}")。',
+                    "",
+                    '注入3：[属性测试]{typst:text:size="1 / 0"}。',
+                    "",
+                    "---",
+                    "",
+                    "分隔线后正文。",
                 ]),
                 encoding="utf-8",
             )
@@ -402,6 +408,67 @@ class PdfSecurityIntegrationTests(unittest.TestCase):
             status = pdf_converter.get_pdf_status(str(source))
             self.assertEqual(status["status"], "failed")
             self.assertIn("Executive summary exceeds one page", status["message"])
+
+    def test_real_pdf_render_handles_horizontal_rules_and_risk_section_near_page_bottom(self):
+        from src.utils import pdf_converter
+
+        try:
+            pdf_converter._resolve_toolchain()
+        except RuntimeError as exc:
+            self.skipTest(str(exc))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            md_dir = root / "md"
+            md_dir.mkdir()
+            source = md_dir / "risk_near_bottom.md"
+            filler = "\n\n".join(
+                f"第 {i} 段用于填充版面高度，确保后续的风险因素章节正好落在本页底部附近以触发换页检查。"
+                for i in range(1, 20)
+            )
+            source.write_text(
+                "\n".join([
+                    "# 边界排版测试(600000) 综合分析报告",
+                    "",
+                    "## 正文分析",
+                    "",
+                    filler,
+                    "",
+                    "---",
+                    "",
+                    "## 风险因素",
+                    "",
+                    "1. 行业景气度下行风险。",
+                    "2. 现金流波动风险。",
+                ]),
+                encoding="utf-8",
+            )
+            pdf_path = pdf_converter.convert_md_to_pdf(str(source))
+            self.assertIsNotNone(pdf_path)
+            self.assertTrue(Path(pdf_path).is_file())
+            self.assertEqual(pdf_converter.get_pdf_status(str(source))["status"], "ready")
+
+    def test_real_pdf_render_rejects_missing_cjk_font_without_publishing(self):
+        from src.utils import pdf_converter
+
+        try:
+            pdf_converter._resolve_toolchain()
+        except RuntimeError as exc:
+            self.skipTest(str(exc))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            md_dir = root / "md"
+            md_dir.mkdir()
+            source = md_dir / "missing_font.md"
+            source.write_text("# 字体测试(600000) 综合分析报告\n\n## 正文\n\n中文正文内容。\n", encoding="utf-8")
+            with patch.dict(os.environ, {"PDF_CJK_FONT": "NoSuchFinexFont123"}):
+                result = pdf_converter.convert_md_to_pdf(str(source))
+            self.assertIsNone(result)
+            self.assertFalse(Path(pdf_converter.derive_pdf_path(str(source))).exists())
+            status = pdf_converter.get_pdf_status(str(source))
+            self.assertEqual(status["status"], "failed")
+            self.assertIn("NoSuchFinexFont123", status["message"])
 
 
 class BackgroundPdfTests(unittest.IsolatedAsyncioTestCase):

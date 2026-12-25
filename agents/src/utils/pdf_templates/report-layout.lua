@@ -269,12 +269,74 @@ local function is_safe_link_target(target)
   return lower:match('^https?://') ~= nil or lower:match('^mailto:') ~= nil or lower:match('^#') ~= nil
 end
 
+local function strip_typst_attrs(attr)
+  if not attr or not attr.attributes then return attr end
+  local cleaned = {}
+  local changed = false
+  for k, v in pairs(attr.attributes) do
+    if type(k) == 'string' and k:lower():match('^typst:') then
+      changed = true
+    else
+      cleaned[k] = v
+    end
+  end
+  if not changed then return attr end
+  return pandoc.Attr(attr.identifier, attr.classes, cleaned)
+end
+
+local function strip_rows_typst_attrs(rows)
+  if not rows then return end
+  for _, row in ipairs(rows) do
+    row.attr = strip_typst_attrs(row.attr)
+    if row.cells then
+      for _, cell in ipairs(row.cells) do
+        cell.attr = strip_typst_attrs(cell.attr)
+      end
+    end
+  end
+end
+
+local function sanitize_attr_element(el)
+  el.attr = strip_typst_attrs(el.attr)
+  return el
+end
+
+local function sanitize_table_attrs(el)
+  el.attr = strip_typst_attrs(el.attr)
+  if el.head then
+    el.head.attr = strip_typst_attrs(el.head.attr)
+    strip_rows_typst_attrs(el.head.rows)
+  end
+  if el.bodies then
+    for _, body in ipairs(el.bodies) do
+      body.attr = strip_typst_attrs(body.attr)
+      strip_rows_typst_attrs(body.head)
+      strip_rows_typst_attrs(body.body)
+    end
+  end
+  if el.foot then
+    el.foot.attr = strip_typst_attrs(el.foot.attr)
+    strip_rows_typst_attrs(el.foot.rows)
+  end
+  return el
+end
+
 local body_sanitizer = {
   Image = function(el) return el.caption end,
   RawInline = function(el) return pandoc.Str(el.text) end,
   RawBlock = function(el) return pandoc.CodeBlock(el.text) end,
+  Span = sanitize_attr_element,
+  Div = sanitize_attr_element,
+  Header = sanitize_attr_element,
+  Code = sanitize_attr_element,
+  CodeBlock = sanitize_attr_element,
+  Figure = sanitize_attr_element,
+  Table = sanitize_table_attrs,
   Link = function(el)
-    if is_safe_link_target(el.target) then return nil end
+    if is_safe_link_target(el.target) then
+      el.attr = strip_typst_attrs(el.attr)
+      return el
+    end
     return el.content
   end,
   Math = function(el)
@@ -287,8 +349,18 @@ local meta_sanitizer = {
   Image = function(el) return el.caption end,
   RawInline = function(el) return pandoc.Str(el.text) end,
   RawBlock = function(el) return pandoc.CodeBlock(el.text) end,
+  Span = sanitize_attr_element,
+  Div = sanitize_attr_element,
+  Header = sanitize_attr_element,
+  Code = sanitize_attr_element,
+  CodeBlock = sanitize_attr_element,
+  Figure = sanitize_attr_element,
+  Table = sanitize_table_attrs,
   Link = function(el)
-    if is_safe_link_target(el.target) then return nil end
+    if is_safe_link_target(el.target) then
+      el.attr = strip_typst_attrs(el.attr)
+      return el
+    end
     return el.content
   end,
   Math = math_to_literal,
