@@ -1,4 +1,4 @@
-"""Run the actual Pandoc AST formatter without LaTeX or network calls."""
+"""Run the actual Pandoc AST formatter without Typst compilation or network calls."""
 import json
 import shutil
 import subprocess
@@ -45,28 +45,31 @@ class ReportLayoutTests(unittest.TestCase):
                 validate_executive_summary(report)
         validate_executive_summary(source)
         prepared = prepare_report(add_summary_identity(source, "示例公司", "600000", "2026-11-02"))
-        latex = self.render(prepared.markdown, "latex")
-        self.assertEqual(latex.count(r"\begin{FinexExecutivePage}"), 1)
-        self.assertLess(latex.index("数据边界"), latex.index(r"\end{FinexExecutivePage}"))
-        self.assertLess(latex.index(r"\end{FinexExecutivePage}"), latex.index("公司概况"))
+        typst = self.render(prepared.markdown, "typst")
+        self.assertEqual(typst.count("#finex-executive-page["), 1)
+        start = typst.index("#finex-executive-page[")
+        close = typst.index("\n]\n", typst.index("数据边界"))
+        self.assertLess(start, typst.index("数据边界"))
+        self.assertLess(close, typst.index("公司概况"))
 
     def test_new_summary_is_grouped_as_one_page_with_the_body_after_it(self):
         source = '# 摘要\n\n研究对象：示例公司（600000），2026-11-02。\n\n> 核心判断。\n\n- 经营证据。\n- 风险与观察。\n\n数据边界：新闻缺失。\n\n# 公司概况\n\n正文。'
-        latex = self.render(source, "latex")
-        self.assertEqual(latex.count(r"\begin{FinexExecutivePage}"), 1)
-        self.assertEqual(latex.count(r"\end{FinexExecutivePage}"), 1)
-        start, end = latex.index(r"\begin{FinexExecutivePage}"), latex.index(r"\end{FinexExecutivePage}")
-        self.assertLess(start, latex.index("摘要"))
-        self.assertLess(latex.index("数据边界"), end)
-        self.assertLess(end, latex.index("公司概况"))
-        self.assertIn(r"\begin{FinexSummary}", latex)
+        typst = self.render(source, "typst")
+        self.assertEqual(typst.count("#finex-executive-page["), 1)
+        start = typst.index("#finex-executive-page[")
+        end = typst.index("\n]\n", typst.index("数据边界"))
+        self.assertLess(start, typst.index("摘要"))
+        self.assertLess(typst.index("数据边界"), end)
+        self.assertLess(end, typst.index("公司概况"))
+        self.assertIn("#finex-summary[", typst)
 
     def test_summary_at_end_is_closed_and_legacy_summaries_stay_breakable(self):
-        latex = self.render('# 正文\n\n前文。\n\n# 摘要\n\n> 核心判断。\n\n数据边界。', "latex")
-        self.assertIn(r"\end{FinexExecutivePage}", latex)
-        self.assertLess(latex.index("数据边界"), latex.index(r"\end{FinexExecutivePage}"))
-        legacy = self.render('# 执行摘要\n\n旧摘要。\n\n# 公司概况\n\n正文。', "latex")
-        self.assertNotIn("FinexExecutivePage", legacy)
+        typst = self.render('# 正文\n\n前文。\n\n# 摘要\n\n> 核心判断。\n\n数据边界。', "typst")
+        self.assertIn("#finex-executive-page[", typst)
+        self.assertTrue(typst.rstrip().endswith("]"))
+        self.assertLess(typst.index("数据边界"), typst.rindex("]"))
+        legacy = self.render('# 执行摘要\n\n旧摘要。\n\n# 公司概况\n\n正文。', "typst")
+        self.assertNotIn("finex-executive-page", legacy)
 
     def test_emphasis_preserves_existing_bold_code_math_and_link_targets(self):
         doc = self.render('ROE为6.75%，毛利率57.89%，市盈率（PE）21.09倍。\n\n**MACD**，SOME_PEOPLE，`ROE=1`，$PE=2$，[来源](https://example.com/ROE?PE=1)。\n\n```text\nROE 3%\n```')
@@ -99,9 +102,9 @@ class ReportLayoutTests(unittest.TestCase):
 
     def test_summary_display_name_keeps_single_page_for_new_and_previous_titles(self):
         for title in ('摘要', '一页摘要'):
-            latex = self.render(f'# {title}\n\n> 判断。\n\n# 公司概况\n\n正文。', 'latex')
-            self.assertIn(r'\begin{FinexExecutivePage}', latex)
-            self.assertNotIn('一页摘要', latex)
+            typst = self.render(f'# {title}\n\n> 判断。\n\n# 公司概况\n\n正文。', 'typst')
+            self.assertIn('#finex-executive-page[', typst)
+            self.assertNotIn('一页摘要', typst)
 
     def test_both_ends_of_value_ranges_are_emphasized_and_dates_stay_plain(self):
         doc = self.render('参考价格27.80-29.40元；股息3.17%至3.5%。\n\n区间为27.80 - 29.40元，日期2026-10-31。')
@@ -128,15 +131,16 @@ class ReportLayoutTests(unittest.TestCase):
 
     def test_summary_and_risk_panels_do_not_wrap_tables_or_change_facts(self):
         source = '# 执行摘要\n\n价格29.74元，保持谨慎。\n\n| 指标 | 值 |\n| --- | --- |\n| ROE | 6.75% |\n\n# 风险因素\n\n1. 来水变化。\n2. 利率波动。\n'
-        latex = self.render(source, "latex")
-        self.assertIn(r"\begin{FinexSummary}", latex)
-        self.assertIn(r"\begin{FinexRisk}", latex)
-        self.assertIn(r"\Needspace{10\baselineskip}", latex)
-        self.assertLess(latex.index(r"\end{FinexSummary}"), latex.index(r"\begin{longtable}"))
-        self.assertIn("29.74", latex)
-        self.assertIn("来水变化", latex)
+        typst = self.render(source, "typst")
+        self.assertIn("#finex-summary[", typst)
+        self.assertIn("#finex-risk[", typst)
+        self.assertIn("#finex-needspace(10em)", typst)
+        summary_close = typst.index("\n]\n", typst.index("#finex-summary["))
+        self.assertLess(summary_close, typst.index("#table("))
+        self.assertIn("29.74", typst)
+        self.assertIn("来水变化", typst)
 
-    def test_safe_financial_math_is_preserved_while_unsafe_tex_images_and_links_are_neutralized(self):
+    def test_safe_financial_math_is_preserved_while_unsafe_markup_images_and_links_are_neutralized(self):
         import tempfile
         source = "\n\n".join([
             "# 正文",
@@ -145,6 +149,9 @@ class ReportLayoutTests(unittest.TestCase):
             r"恶意公式：$\text{\input{secret}}$，$\csname input\endcsname{secret}$，$\^^69nput{secret}$，$\def\x{\x}\x$。",
             r"其他绕过：$\begin{verbatim}x\end{verbatim}$，$\text{a$}$，$\text{a}$，$\text{a#1}$，$\text{a % c}$。",
             "$$\n\\openin1=secret \\readline1 to \\line\n$$",
+            'Typst 注入：#read("/etc/passwd") 和 #image("secret.png")。',
+            'Typst 属性注入：[放大]{typst:text:size="99pt"} 与 [安全链接](https://example.com/report){typst:text:fill="red"}。',
+            '::: {typst:block:fill="red"}\n容器文本\n:::',
             "![行情图](http://127.0.0.1:8100/ssrf.png)",
             "![泄露](/abs/path/other.pdf)",
             "[正常来源](https://example.com/report)",
@@ -159,29 +166,29 @@ class ReportLayoutTests(unittest.TestCase):
         for dangerous in (r"\input", r"\openin", r"\csname", "^^", r"\def", "verbatim", "#1", "% c"):
             self.assertFalse(any(dangerous in item for item in math_texts), f"Unsafe math retained: {dangerous}")
         self.assertEqual(nodes(doc, "Image"), [])
-        self.assertEqual([node["c"][2][0] for node in nodes(doc, "Link")], ["https://example.com/report"])
+        self.assertEqual([node["c"][2][0] for node in nodes(doc, "Link")], ["https://example.com/report", "https://example.com/report"])
 
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json", delete=False) as meta_file:
             meta_file.write(json.dumps({
-                "title": r"A$\text{\input{meta_secret}}$B ![alt](http://127.0.0.1:8100/meta.png)",
+                "title": r'A$\text{\input{meta_secret}}$B #read("meta") [M]{typst:text:size="99pt"} ![alt](http://127.0.0.1:8100/meta.png)',
             }))
             meta_path = meta_file.name
         try:
             command = [
                 PANDOC,
                 "--from=markdown+lists_without_preceding_blankline-raw_tex-raw_html-yaml_metadata_block-raw_attribute-latex_macros",
-                "--standalone", "--metadata-file", meta_path, "--lua-filter", str(FILTER), "--to=latex",
+                "--standalone", "--metadata-file", meta_path, "--lua-filter", str(FILTER), "--to=typst",
             ]
-            latex = subprocess.run(command, input=source, capture_output=True, text=True, encoding="utf-8", timeout=20, check=True).stdout
+            typst = subprocess.run(command, input=source, capture_output=True, text=True, encoding="utf-8", timeout=20, check=True).stdout
         finally:
             Path(meta_path).unlink(missing_ok=True)
-        self.assertNotIn(r"\includegraphics", latex)
-        self.assertNotIn(r"\input{", latex)
-        self.assertNotIn(r"\openin", latex)
-        self.assertNotIn(r"\csname", latex)
-        self.assertNotIn("javascript:", latex)
-        self.assertNotIn("file:///", latex)
-        self.assertIn(r"\textbackslash input\{meta\_secret\}", latex)
+        self.assertNotRegex(typst, r'(?<!\\)#(image|read)\(')
+        self.assertNotIn("99pt", typst)
+        self.assertNotIn("typst:", typst)
+        self.assertIn(r"\#read(", typst)
+        self.assertIn(r"\#image(", typst)
+        self.assertNotIn("javascript:", typst)
+        self.assertNotIn("file:///", typst)
 
 
 if __name__ == "__main__":

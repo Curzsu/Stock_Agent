@@ -40,10 +40,10 @@ Install-PortablePdfTool -Name 'pandoc' -Version '3.13' `
     -Sha256 '23e1f2e978a3df80db8bf65c9c59534f41a23140480cfb4f783a882ab7dc6a4e' `
     -ArchiveExecutable 'pandoc-3.13\pandoc.exe'
 
-Install-PortablePdfTool -Name 'tectonic' -Version '0.17.0' `
-    -Url 'https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%400.17.0/tectonic-0.17.0-x86_64-pc-windows-msvc.zip' `
-    -Sha256 'f61ce51f0b0ade1015b7de7ef368541c5424e9756ecbd0d7af97d6d48030845f' `
-    -ArchiveExecutable 'tectonic.exe'
+Install-PortablePdfTool -Name 'typst' -Version '0.15.1' `
+    -Url 'https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-pc-windows-msvc.zip' `
+    -Sha256 '19ce3551153c2fe7ee9fa2f95208310c8f4d3209fedb699e0333faf8913f6736' `
+    -ArchiveExecutable 'typst-x86_64-pc-windows-msvc\typst.exe'
 
 Write-Host 'PDF tools are ready. The application discovers them automatically; no global PATH change is needed.'
-Write-Host 'Tectonic downloads LaTeX packages on the first build and reuses its local cache.'
+Write-Host 'Typst compiles offline with no external TeX package downloads required.'

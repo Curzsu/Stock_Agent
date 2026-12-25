@@ -66,6 +66,7 @@ jobs:
       USE_LOCAL_MODEL: api
       LANGSMITH_TRACING: "false"
       FINEX_REQUIRE_PANDOC: "1"
+      PDF_CJK_FONT: "WenQuanYi Zen Hei"
       TZ: Asia/Shanghai
       UV_PYTHON: "3.10"
       UV_PYTHON_DOWNLOADS: never
@@ -91,11 +92,22 @@ jobs:
       - name: Install application dependencies
         run: uv pip install --system --python "$(command -v python)" -r requirements-test.txt
 
-      - name: Install Pandoc
+      - name: Install Pandoc and Typst
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pandoc
+          sudo apt-get install -y --no-install-recommends fonts-wqy-zenhei
+          curl -fsSL https://github.com/jgm/pandoc/releases/download/3.13/pandoc-3.13-linux-amd64.tar.gz -o /tmp/pandoc.tar.gz
+          echo "38aa33b325a2bc96a4c39409631212db55702f564250bcdbead180b3bf646389  /tmp/pandoc.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/pandoc.tar.gz -C /tmp
+          sudo install -m 0755 /tmp/pandoc-3.13/bin/pandoc /usr/local/bin/pandoc
+          rm -rf /tmp/pandoc.tar.gz /tmp/pandoc-3.13
           pandoc --version
+          curl -fsSL https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-unknown-linux-musl.tar.xz -o /tmp/typst.tar.xz
+          echo "a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c  /tmp/typst.tar.xz" | sha256sum -c -
+          tar -xf /tmp/typst.tar.xz -C /tmp
+          sudo install -m 0755 /tmp/typst-x86_64-unknown-linux-musl/typst /usr/local/bin/typst
+          rm -rf /tmp/typst.tar.xz /tmp/typst-x86_64-unknown-linux-musl
+          typst --version
 
       - name: Test application with PostgreSQL
         run: |

@@ -226,14 +226,14 @@ class TestAnalysisSessionApi(unittest.TestCase):
             self.session.status = "completed"
             self.session.result = {"report_path": str(report)}
             report.with_suffix(".pdf.status.json").write_text(
-                json.dumps({"status": "failed", "message": f"Tectonic failure: {report}"}), encoding="utf-8",
+                json.dumps({"status": "failed", "message": f"Typst failure: {report}"}), encoding="utf-8",
             )
             response = self.client.get("/api/report-pdf/session1")
             status = self.client.get("/api/report-pdf/session1/status")
         self.assertEqual(response.status_code, 500)
         self.assertEqual(status.json(), {"status": "failed"})
         self.assertEqual(response.json()["detail"]["status"], "failed")
-        self.assertIn("Tectonic", response.json()["detail"]["message"])
+        self.assertIn("Typst", response.json()["detail"]["message"])
         self.assertNotIn(str(report), response.json()["detail"]["message"])
 
     def test_status_keeps_provider_diagnostics_server_side(self):

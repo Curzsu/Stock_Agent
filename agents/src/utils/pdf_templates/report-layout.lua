@@ -158,16 +158,16 @@ local function labeled_table(list)
   end
   if #rows == 0 then return nil end
   return pandoc.utils.from_simple_table(pandoc.SimpleTable(
-    {}, {pandoc.AlignLeft, pandoc.AlignLeft}, {0.24, 0.76},
+    {}, {pandoc.AlignLeft, pandoc.AlignLeft}, {0.27, 0.73},
     {{pandoc.Plain({pandoc.Str('观察项')})}, {pandoc.Plain({pandoc.Str('数据与解读')})}}, rows
   ))
 end
 
 local function panel(block, environment)
-  local result = pandoc.List({pandoc.RawBlock('latex', '\\begin{' .. environment .. '}')})
+  local result = pandoc.List({pandoc.RawBlock('typst', '#' .. environment .. '[')})
   -- Use the summary quote as the panel content, rather than nesting two frames.
   if block.t == 'BlockQuote' then result:extend(block.content) else result:insert(block) end
-  result:insert(pandoc.RawBlock('latex', '\\end{' .. environment .. '}'))
+  result:insert(pandoc.RawBlock('typst', ']'))
   return result
 end
 
@@ -269,12 +269,74 @@ local function is_safe_link_target(target)
   return lower:match('^https?://') ~= nil or lower:match('^mailto:') ~= nil or lower:match('^#') ~= nil
 end
 
+local function strip_typst_attrs(attr)
+  if not attr or not attr.attributes then return attr end
+  local cleaned = {}
+  local changed = false
+  for k, v in pairs(attr.attributes) do
+    if type(k) == 'string' and k:lower():match('^typst:') then
+      changed = true
+    else
+      cleaned[k] = v
+    end
+  end
+  if not changed then return attr end
+  return pandoc.Attr(attr.identifier, attr.classes, cleaned)
+end
+
+local function strip_rows_typst_attrs(rows)
+  if not rows then return end
+  for _, row in ipairs(rows) do
+    row.attr = strip_typst_attrs(row.attr)
+    if row.cells then
+      for _, cell in ipairs(row.cells) do
+        cell.attr = strip_typst_attrs(cell.attr)
+      end
+    end
+  end
+end
+
+local function sanitize_attr_element(el)
+  el.attr = strip_typst_attrs(el.attr)
+  return el
+end
+
+local function sanitize_table_attrs(el)
+  el.attr = strip_typst_attrs(el.attr)
+  if el.head then
+    el.head.attr = strip_typst_attrs(el.head.attr)
+    strip_rows_typst_attrs(el.head.rows)
+  end
+  if el.bodies then
+    for _, body in ipairs(el.bodies) do
+      body.attr = strip_typst_attrs(body.attr)
+      strip_rows_typst_attrs(body.head)
+      strip_rows_typst_attrs(body.body)
+    end
+  end
+  if el.foot then
+    el.foot.attr = strip_typst_attrs(el.foot.attr)
+    strip_rows_typst_attrs(el.foot.rows)
+  end
+  return el
+end
+
 local body_sanitizer = {
   Image = function(el) return el.caption end,
   RawInline = function(el) return pandoc.Str(el.text) end,
   RawBlock = function(el) return pandoc.CodeBlock(el.text) end,
+  Span = sanitize_attr_element,
+  Div = sanitize_attr_element,
+  Header = sanitize_attr_element,
+  Code = sanitize_attr_element,
+  CodeBlock = sanitize_attr_element,
+  Figure = sanitize_attr_element,
+  Table = sanitize_table_attrs,
   Link = function(el)
-    if is_safe_link_target(el.target) then return nil end
+    if is_safe_link_target(el.target) then
+      el.attr = strip_typst_attrs(el.attr)
+      return el
+    end
     return el.content
   end,
   Math = function(el)
@@ -287,8 +349,18 @@ local meta_sanitizer = {
   Image = function(el) return el.caption end,
   RawInline = function(el) return pandoc.Str(el.text) end,
   RawBlock = function(el) return pandoc.CodeBlock(el.text) end,
+  Span = sanitize_attr_element,
+  Div = sanitize_attr_element,
+  Header = sanitize_attr_element,
+  Code = sanitize_attr_element,
+  CodeBlock = sanitize_attr_element,
+  Figure = sanitize_attr_element,
+  Table = sanitize_table_attrs,
   Link = function(el)
-    if is_safe_link_target(el.target) then return nil end
+    if is_safe_link_target(el.target) then
+      el.attr = strip_typst_attrs(el.attr)
+      return el
+    end
     return el.content
   end,
   Math = math_to_literal,
@@ -331,41 +403,42 @@ function Pandoc(doc)
   for _, block in ipairs(doc.blocks) do
     if block.t == 'Header' and block.level == level then
       if executive_open then
-        blocks:insert(pandoc.RawBlock('latex', '\\end{FinexExecutivePage}'))
+        blocks:insert(pandoc.RawBlock('typst', ']'))
         executive_open = false
       end
       section = pandoc.utils.stringify(block)
       if section == '一页摘要' then
         block.content = pandoc.Inlines({pandoc.Str('摘要')})
+        block.identifier = '摘要'
         section = '摘要'
       end
       summary_done = false
       if section == '摘要' then
-        blocks:insert(pandoc.RawBlock('latex', '\\begin{FinexExecutivePage}'))
+        blocks:insert(pandoc.RawBlock('typst', '#finex-executive-page['))
         executive_open = true
       end
     end
     local is_summary = section:find('摘要', 1, true) ~= nil
     local is_risk = section:find('风险', 1, true) ~= nil
     if is_risk and block.t == 'Header' and block.level == level then
-      blocks:insert(pandoc.RawBlock('latex', '\\Needspace{10\\baselineskip}'))
+      blocks:insert(pandoc.RawBlock('typst', '#finex-needspace(10em)'))
     end
     local is_table_section = section:find('基本面', 1, true) or section:find('估值', 1, true) or section:find('投资建议', 1, true)
     if block.t == 'BulletList' and is_table_section then block = labeled_table(block) or block end
     -- Never put a longtable, figure or raw content inside a breakable frame.
     local summary_safe = block.t == 'Para' or (block.t == 'BlockQuote' and #block.content == 1 and block.content[1].t == 'Para')
     if is_summary and not summary_done and summary_safe and (not executive_open or block.t == 'BlockQuote') then
-      blocks:extend(panel(block, 'FinexSummary'))
+      blocks:extend(panel(block, 'finex-summary'))
       summary_done = true
     elseif is_risk and (block.t == 'Para' or block.t == 'BulletList' or block.t == 'OrderedList') then
       local has_table = false
       pandoc.Div({block}):walk({Table = function() has_table = true end})
-      if has_table then blocks:insert(block) else blocks:extend(panel(block, 'FinexRisk')) end
+      if has_table then blocks:insert(block) else blocks:extend(panel(block, 'finex-risk')) end
     else
       blocks:insert(block)
     end
   end
-  if executive_open then blocks:insert(pandoc.RawBlock('latex', '\\end{FinexExecutivePage}')) end
+  if executive_open then blocks:insert(pandoc.RawBlock('typst', ']')) end
   doc.blocks = pandoc.Div(blocks):walk({
     traverse = 'topdown',
     Strong = function(el) return el, false end,

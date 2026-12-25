@@ -1,8 +1,8 @@
-"""Offline contracts for the Eisvogel report preparation and renderer."""
+"""Offline contracts for the Typst report preparation and renderer."""
 
-import os
-import json
 import asyncio
+import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -106,7 +106,8 @@ class ReportPreparationTests(unittest.TestCase):
 
         with patch.dict(os.environ, {"PDF_CJK_FONT": "Noto Sans CJK SC"}):
             report = prepare_report("# 测试报告\n\n正文")
-        self.assertEqual(report.metadata["CJKmainfont"], "Noto Sans CJK SC")
+        self.assertEqual(report.metadata["cjk-font"], "Noto Sans CJK SC")
+        self.assertIn("Noto Sans CJK SC", report.metadata["body-fonts"])
 
     def test_first_indented_code_block_keeps_its_markdown_indentation(self):
         from src.utils.pdf_styles import prepare_report
@@ -118,9 +119,10 @@ class ReportPreparationTests(unittest.TestCase):
     def test_invalid_cjk_font_and_control_chars_in_metadata_are_blocked(self):
         from src.utils.pdf_styles import prepare_report
 
-        with patch.dict(os.environ, {"PDF_CJK_FONT": r"Font}\input{secret}"}):
-            with self.assertRaises(ValueError):
-                prepare_report("# 测试\n\n正文")
+        for bad_font in (r"Font}\input{secret}", 'Font", #read("secret")'):
+            with self.subTest(bad_font=bad_font), patch.dict(os.environ, {"PDF_CJK_FONT": bad_font}):
+                with self.assertRaises(ValueError):
+                    prepare_report("# 测试\n\n正文")
         report = prepare_report("# 测试\n\n正文", company_name="测试\n公司\x00", stock_code="600000\r", analysis_date="2026-12-04\t")
         self.assertEqual(report.metadata["title"], "测试 公司")
         self.assertIn("600000", report.metadata["subtitle"])
@@ -139,41 +141,47 @@ class PdfConversionTests(unittest.TestCase):
         self.source.parent.mkdir()
         self.source.write_text("# 平安银行(000001) 综合分析报告\n\n## 摘要\n\n正文。", encoding="utf-8")
         self.output = Path(pdf_converter.derive_pdf_path(str(self.source)))
-        toolchain = patch.object(pdf_converter, "_resolve_toolchain", return_value=("pandoc", "tectonic"))
+        toolchain = patch.object(pdf_converter, "_resolve_toolchain", return_value=("pandoc", "typst"))
         toolchain.start()
         self.addCleanup(toolchain.stop)
 
-    def test_only_publishes_complete_pdf_and_passes_utf8_metadata(self):
+    def test_only_publishes_complete_pdf_and_runs_sandboxed_pandoc_then_rooted_typst(self):
+        commands = []
+
         def render(command, *, cwd, timeout):
+            commands.append((list(command), cwd, timeout))
             self.assertFalse(self.output.exists())
-            metadata = json.loads(Path(command[command.index("--metadata-file") + 1]).read_text(encoding="utf-8"))
-            self.assertEqual(metadata["title"], "平安银行")
-            self.assertIn("000001", metadata["subtitle"])
-            self.assertEqual(metadata["date"], "2026-10-31")
-            self.assertIn("--template", command)
-            template = Path(command[command.index("--template") + 1])
-            self.assertTrue(template.is_file())
-            self.assertEqual(template.name, "eisvogel.latex")
-            self.assertIn("--lua-filter", command)
-            self.assertTrue(Path(command[command.index("--lua-filter") + 1]).is_file())
-            cover_options = [arg for arg in command if arg.startswith("titlepage-background=")]
-            self.assertTrue(cover_options, "The cover illustration must be passed independently of the report directory")
-            cover = Path(cover_options[0].split("=", 1)[1])
-            self.assertTrue(cover.is_absolute())
-            self.assertTrue(cover.is_file())
-            self.assertIn("--sandbox", command)
-            self.assertIn("--pdf-engine=tectonic", command)
-            self.assertIn("--pdf-engine-opt=--untrusted", command)
-            from_flag = next(arg for arg in command if arg.startswith("--from="))
-            self.assertIn("-raw_attribute", from_flag)
-            self.assertIn("-latex_macros", from_flag)
-            resource_dir = Path(command[command.index("--resource-path") + 1])
-            self.assertNotEqual(resource_dir.resolve(), self.source.parent.resolve())
-            self.assertGreater(timeout, 0)
-            Path(command[command.index("--output") + 1]).write_bytes(b"%PDF-1.7\ncomplete report\n%%EOF\n")
+            if command[0] == "pandoc":
+                metadata = json.loads(Path(command[command.index("--metadata-file") + 1]).read_text(encoding="utf-8"))
+                self.assertEqual(metadata["title"], "平安银行")
+                self.assertIn("000001", metadata["subtitle"])
+                self.assertEqual(metadata["date"], "2026-10-31")
+                self.assertIn("--sandbox", command)
+                self.assertIn("--to=typst", command)
+                template = Path(command[command.index("--template") + 1])
+                self.assertTrue(template.is_file())
+                self.assertEqual(template.name, "finex-warm.typ")
+                self.assertIn("--lua-filter", command)
+                self.assertTrue(Path(command[command.index("--lua-filter") + 1]).is_file())
+                cover_options = [arg for arg in command if arg.startswith("cover-image=")]
+                self.assertTrue(cover_options, "The cover illustration must be staged into the isolated build dir")
+                staged_cover = Path(cwd) / cover_options[0].split("=", 1)[1]
+                self.assertTrue(staged_cover.is_file())
+                from_flag = next(arg for arg in command if arg.startswith("--from="))
+                self.assertIn("-raw_attribute", from_flag)
+                self.assertIn("-latex_macros", from_flag)
+                resource_dir = Path(command[command.index("--resource-path") + 1])
+                self.assertNotEqual(resource_dir.resolve(), self.source.parent.resolve())
+                Path(command[command.index("--output") + 1]).write_text("= 平安银行\n", encoding="utf-8")
+            else:
+                self.assertEqual(command[:2], ["typst", "compile"])
+                self.assertEqual(Path(command[command.index("--root") + 1]).resolve(), Path(cwd).resolve())
+                self.assertGreater(timeout, 0)
+                Path(command[-1]).write_bytes(b"%PDF-1.7\ncomplete report\n%%EOF\n")
 
         with patch.object(self.converter, "_run_pandoc", side_effect=render):
             result = self.converter.convert_md_to_pdf(str(self.source), analysis_date="2026-10-31")
+        self.assertEqual(len(commands), 2)
         self.assertEqual(result, str(self.output))
         self.assertTrue(self.output.read_bytes().startswith(b"%PDF-"))
         self.assertEqual(self.converter.get_pdf_status(str(self.source))["status"], "ready")
@@ -181,8 +189,10 @@ class PdfConversionTests(unittest.TestCase):
 
     def test_timeout_records_terminal_failure_without_partial_pdf(self):
         def render(command, **kwargs):
-            Path(command[command.index("--output") + 1]).write_bytes(b"%PDF-incomplete")
-            raise subprocess.TimeoutExpired(command, 2)
+            if command[0] == "typst":
+                Path(command[-1]).write_bytes(b"%PDF-incomplete")
+                raise subprocess.TimeoutExpired(command, 2)
+            Path(command[command.index("--output") + 1]).write_text("= 报告\n", encoding="utf-8")
 
         with patch.object(self.converter, "_run_pandoc", side_effect=render):
             self.assertIsNone(self.converter.convert_md_to_pdf(str(self.source)))
@@ -196,14 +206,17 @@ class PdfConversionTests(unittest.TestCase):
         self.output.parent.mkdir()
         previous = b"%PDF-1.7\nprevious report\n%%EOF\n"
         self.output.write_bytes(previous)
-        failure = subprocess.CalledProcessError(1, ["pandoc"], stderr="missing font")
+        failure = subprocess.CalledProcessError(1, ["typst"], stderr="error: unknown font")
         with patch.object(self.converter, "_run_pandoc", side_effect=failure):
             self.assertIsNone(self.converter.convert_md_to_pdf(str(self.source)))
         self.assertEqual(self.output.read_bytes(), previous)
 
     def test_success_exit_without_valid_pdf_is_failure(self):
         def render(command, **kwargs):
-            Path(command[command.index("--output") + 1]).write_text("not a PDF", encoding="utf-8")
+            if command[0] == "pandoc":
+                Path(command[command.index("--output") + 1]).write_text("= 报告\n", encoding="utf-8")
+            else:
+                Path(command[-1]).write_text("not a PDF", encoding="utf-8")
 
         with patch.object(self.converter, "_run_pandoc", side_effect=render):
             self.assertIsNone(self.converter.convert_md_to_pdf(str(self.source)))
@@ -211,37 +224,41 @@ class PdfConversionTests(unittest.TestCase):
         self.assertEqual(self.converter.get_pdf_status(str(self.source))["status"], "failed")
 
     def test_missing_toolchain_reports_actionable_failure(self):
-        with patch.object(self.converter, "_resolve_toolchain", side_effect=RuntimeError("请运行 scripts/setup_pdf.ps1 安装 Pandoc 和 Tectonic")):
+        with patch.object(self.converter, "_resolve_toolchain", side_effect=RuntimeError("请运行 scripts/setup_pdf.ps1 安装 Pandoc 和 Typst")):
             self.assertIsNone(self.converter.convert_md_to_pdf(str(self.source)))
         self.assertIn("setup_pdf.ps1", self.converter.get_pdf_status(str(self.source))["message"])
 
     def test_missing_cover_asset_is_reported_without_publishing_pdf(self):
         templates = self.root / "incomplete-templates"
         templates.mkdir()
-        for name in ("eisvogel.latex", "finex-warm.tex"):
-            (templates / name).write_text("test template", encoding="utf-8")
+        (templates / "finex-warm.typ").write_text("test template", encoding="utf-8")
+        (templates / "report-layout.lua").write_text("", encoding="utf-8")
 
         def render(command, **kwargs):
-            Path(command[command.index("--output") + 1]).write_bytes(b"%PDF-1.7\nreport\n%%EOF\n")
+            if command[0] == "typst":
+                Path(command[-1]).write_bytes(b"%PDF-1.7\nreport\n%%EOF\n")
 
         with patch.object(self.converter, "TEMPLATE_DIR", templates), patch.object(self.converter, "_run_pandoc", side_effect=render):
             self.assertIsNone(self.converter.convert_md_to_pdf(str(self.source)))
         self.assertFalse(self.output.exists())
         self.assertIn("封面插画", self.converter.get_pdf_status(str(self.source))["message"])
 
-    def test_diagnostics_keep_latex_error_in_stdout_when_stderr_has_download_notes(self):
+    def test_diagnostics_keep_typst_error_and_write_log(self):
         failure = subprocess.CalledProcessError(
-            1, ["pandoc"], output="Error producing PDF.\n! font missing: example-font",
-            stderr="note: downloading a-package.sty\n" * 150,
+            1, ["typst"], output="",
+            stderr="error: panicked with: \"Executive summary exceeds one page.\"\n",
         )
         with patch.object(self.converter, "_run_pandoc", side_effect=failure):
             self.assertIsNone(self.converter.convert_md_to_pdf(str(self.source)))
-        self.assertIn("font missing", self.converter.get_pdf_status(str(self.source))["message"])
-        self.assertIn("a-package.sty", self.output.with_suffix(".pdf.log").read_text(encoding="utf-8"))
+        self.assertIn("Executive summary exceeds one page", self.converter.get_pdf_status(str(self.source))["message"])
+        self.assertIn("panicked", self.output.with_suffix(".pdf.log").read_text(encoding="utf-8"))
 
     def test_incomplete_pdf_with_valid_header_is_not_published(self):
         def render(command, **kwargs):
-            Path(command[command.index("--output") + 1]).write_bytes(b"%PDF-1.7\ntruncated stream")
+            if command[0] == "pandoc":
+                Path(command[command.index("--output") + 1]).write_text("= 报告\n", encoding="utf-8")
+            else:
+                Path(command[-1]).write_bytes(b"%PDF-1.7\ntruncated stream")
 
         with patch.object(self.converter, "_run_pandoc", side_effect=render):
             self.assertIsNone(self.converter.convert_md_to_pdf(str(self.source)))
@@ -259,10 +276,14 @@ class PdfConversionTests(unittest.TestCase):
         workspaces = []
 
         def render(command, *, cwd, timeout):
-            workspaces.append(cwd)
-            source = Path(command[-1]).read_text(encoding="utf-8")
-            barrier.wait(timeout=5)
-            Path(command[command.index("--output") + 1]).write_bytes(b"%PDF-1.7\n" + source.encode("utf-8") + b"\n%%EOF\n")
+            if command[0] == "pandoc":
+                workspaces.append(cwd)
+                source = Path(command[-1]).read_text(encoding="utf-8")
+                barrier.wait(timeout=5)
+                Path(command[command.index("--output") + 1]).write_text(source, encoding="utf-8")
+            else:
+                typst_src = Path(command[-2]).read_text(encoding="utf-8")
+                Path(command[-1]).write_bytes(b"%PDF-1.7\n" + typst_src.encode("utf-8") + b"\n%%EOF\n")
 
         sources = []
         for name in ("first", "second"):
@@ -275,18 +296,6 @@ class PdfConversionTests(unittest.TestCase):
         for name, result in zip(("first", "second"), results):
             self.assertIsNotNone(result)
             self.assertIn(f"独立正文 {name}", Path(result).read_bytes().decode("utf-8"))
-
-    def test_xelatex_receives_no_shell_escape_and_sandbox(self):
-        def render(command, *, cwd, timeout):
-            self.assertIn("--sandbox", command)
-            self.assertIn("--pdf-engine-opt=-no-shell-escape", command)
-            self.assertNotIn("--pdf-engine-opt=--untrusted", command)
-            Path(command[command.index("--output") + 1]).write_bytes(b"%PDF-1.7\nok\n%%EOF\n")
-
-        with patch.object(self.converter, "_resolve_toolchain", return_value=("pandoc", "xelatex")), \
-             patch.object(self.converter, "_run_pandoc", side_effect=render):
-            result = self.converter.convert_md_to_pdf(str(self.source))
-        self.assertEqual(result, str(self.output))
 
 
 class PdfSecurityIntegrationTests(unittest.TestCase):
@@ -353,19 +362,113 @@ class PdfSecurityIntegrationTests(unittest.TestCase):
                     "",
                     r"公式1：$P = EPS \times PE$。",
                     "",
-                    rf"注入：$\text{{\input{{{secret_file.as_posix()}}}}}$。",
+                    rf"注入1：$\text{{\input{{{secret_file.as_posix()}}}}}$。",
+                    "",
+                    f'注入2：#read("{secret_file.as_posix()}") 与 #image("{secret_file.as_posix()}")。',
+                    "",
+                    '注入3：[属性测试]{typst:text:size="1 / 0"}。',
+                    "",
+                    "---",
+                    "",
+                    "分隔线后正文。",
                 ]),
                 encoding="utf-8",
             )
             pdf_path = pdf_converter.convert_md_to_pdf(
                 str(source),
-                company_name=rf"测试$\text{{\input{{{secret_file.as_posix()}}}}}$公司",
+                company_name=rf'测试"引号"#read("{secret_file.as_posix()}")公司',
                 stock_code="600000",
                 analysis_date="2026-12-04",
             )
             self.assertIsNotNone(pdf_path)
             self.assertTrue(Path(pdf_path).is_file())
+            self.assertNotIn(b"TOPSECRETTOKEN", Path(pdf_path).read_bytes())
             self.assertEqual(hits, [])
+
+    def test_real_pdf_render_rejects_oversized_executive_summary_without_clipping(self):
+        from src.utils import pdf_converter
+
+        try:
+            pdf_converter._resolve_toolchain()
+        except RuntimeError as exc:
+            self.skipTest(str(exc))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            md_dir = root / "md"
+            md_dir.mkdir()
+            source = md_dir / "oversized.md"
+            long_bullets = "\n".join(
+                f"- 要点 {i}：这是一段用于测试独立摘要页溢出校验的长文本，用来确保超过一页高度时会显式失败而非裁切内容。"
+                for i in range(40)
+            )
+            source.write_text(f"# 溢出测试(600000) 综合分析报告\n\n## 摘要\n\n> 核心判断。\n\n{long_bullets}\n\n## 正文\n\n正文。\n", encoding="utf-8")
+            result = pdf_converter.convert_md_to_pdf(str(source))
+            self.assertIsNone(result)
+            status = pdf_converter.get_pdf_status(str(source))
+            self.assertEqual(status["status"], "failed")
+            self.assertIn("Executive summary exceeds one page", status["message"])
+
+    def test_real_pdf_render_handles_horizontal_rules_and_risk_section_near_page_bottom(self):
+        from src.utils import pdf_converter
+
+        try:
+            pdf_converter._resolve_toolchain()
+        except RuntimeError as exc:
+            self.skipTest(str(exc))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            md_dir = root / "md"
+            md_dir.mkdir()
+            source = md_dir / "risk_near_bottom.md"
+            filler = "\n\n".join(
+                f"第 {i} 段用于填充版面高度，确保后续的风险因素章节正好落在本页底部附近以触发换页检查。"
+                for i in range(1, 20)
+            )
+            source.write_text(
+                "\n".join([
+                    "# 边界排版测试(600000) 综合分析报告",
+                    "",
+                    "## 正文分析",
+                    "",
+                    filler,
+                    "",
+                    "---",
+                    "",
+                    "## 风险因素",
+                    "",
+                    "1. 行业景气度下行风险。",
+                    "2. 现金流波动风险。",
+                ]),
+                encoding="utf-8",
+            )
+            pdf_path = pdf_converter.convert_md_to_pdf(str(source))
+            self.assertIsNotNone(pdf_path)
+            self.assertTrue(Path(pdf_path).is_file())
+            self.assertEqual(pdf_converter.get_pdf_status(str(source))["status"], "ready")
+
+    def test_real_pdf_render_rejects_missing_cjk_font_without_publishing(self):
+        from src.utils import pdf_converter
+
+        try:
+            pdf_converter._resolve_toolchain()
+        except RuntimeError as exc:
+            self.skipTest(str(exc))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            md_dir = root / "md"
+            md_dir.mkdir()
+            source = md_dir / "missing_font.md"
+            source.write_text("# 字体测试(600000) 综合分析报告\n\n## 正文\n\n中文正文内容。\n", encoding="utf-8")
+            with patch.dict(os.environ, {"PDF_CJK_FONT": "NoSuchFinexFont123"}):
+                result = pdf_converter.convert_md_to_pdf(str(source))
+            self.assertIsNone(result)
+            self.assertFalse(Path(pdf_converter.derive_pdf_path(str(source))).exists())
+            status = pdf_converter.get_pdf_status(str(source))
+            self.assertEqual(status["status"], "failed")
+            self.assertIn("NoSuchFinexFont123", status["message"])
 
 
 class BackgroundPdfTests(unittest.IsolatedAsyncioTestCase):
