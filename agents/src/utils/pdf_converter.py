@@ -1,4 +1,4 @@
-"""Generate Eisvogel PDFs off the event loop and publish complete files atomically."""
+"""Generate Typst PDFs off the event loop and publish complete files atomically."""
 
 import asyncio
 import json
@@ -11,7 +11,6 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Optional
-from xml.etree import ElementTree
 
 from src.utils.pdf_styles import prepare_report
 from src.utils.logging_config import setup_logger
@@ -78,42 +77,22 @@ def _resolve_toolchain() -> tuple[str, str]:
     )
     match = re.search(r"pandoc(?:\.exe)?\s+(\d+)\.", version.stdout)
     if not match or int(match.group(1)) < 3:
-        raise RuntimeError("Eisvogel 需要 Pandoc 3；请升级或运行 scripts/setup_pdf.ps1。")
-    configured = os.getenv("PDF_LATEX_ENGINE", "")
-    if configured:
-        name = Path(configured).stem.lower()
-        if name not in {"xelatex", "tectonic"}:
-            raise RuntimeError("PDF_LATEX_ENGINE 仅支持 xelatex、tectonic 或其完整路径。")
-        engine = _find_tool(configured, name)
-    else:
-        engine = _find_tool("", "xelatex") or _find_tool("", "tectonic")
-    if not engine:
-        raise RuntimeError("缺少 XeLaTeX/Tectonic；Windows 请运行 scripts/setup_pdf.ps1。")
-    return pandoc, engine
+        raise RuntimeError("FINEX PDF 排版需要 Pandoc 3；请升级或运行 scripts/setup_pdf.ps1。")
+    typst = _find_tool(os.getenv("TYPST_PATH", ""), "typst")
+    if not typst:
+        raise RuntimeError("缺少 Typst；Windows 请运行 scripts/setup_pdf.ps1，其他平台请安装 Typst。")
+    return pandoc, typst
 
 
 def _run_pandoc(command: list[str], *, cwd: str, timeout: float) -> None:
-    """Bound the entire build, including the LaTeX child process on timeout."""
-    environment = os.environ.copy()
-    if os.name == "nt" and not environment.get("FONTCONFIG_FILE"):
-        # Portable Tectonic has no system fonts.conf on Windows. Give fontconfig
-        # explicit font/cache directories without changing process-wide settings.
-        config = ElementTree.Element("fontconfig")
-        font_dirs = [Path(environment.get("WINDIR", r"C:\Windows")) / "Fonts"]
-        if environment.get("LOCALAPPDATA"):
-            font_dirs.append(Path(environment["LOCALAPPDATA"]) / "Microsoft/Windows/Fonts")
-        for directory in font_dirs:
-            if directory.is_dir():
-                ElementTree.SubElement(config, "dir").text = directory.as_posix()
-        cache = PORTABLE_TOOLS / "fontconfig-cache"
-        cache.mkdir(parents=True, exist_ok=True)
-        ElementTree.SubElement(config, "cachedir").text = cache.as_posix()
-        config_path = Path(cwd) / "fonts.conf"
-        ElementTree.ElementTree(config).write(config_path, encoding="utf-8", xml_declaration=True)
-        environment["FONTCONFIG_FILE"] = str(config_path)
-    options = {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+    """Run a bounded PDF toolchain subprocess and kill its entire process tree on timeout."""
+    options = (
+        {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
+        if os.name == "nt"
+        else {"start_new_session": True}
+    )
     process = subprocess.Popen(
-        command, cwd=cwd, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, encoding="utf-8", errors="replace", **options,
     )
     try:
@@ -135,7 +114,7 @@ def _run_pandoc(command: list[str], *, cwd: str, timeout: float) -> None:
     if process.returncode:
         raise subprocess.CalledProcessError(process.returncode, command, stdout, stderr)
     if stderr.strip():
-        logger.info("Pandoc build notes: %s", stderr[-4000:])
+        logger.info("PDF build notes: %s", stderr[-4000:])
 
 
 def _write_pdf_status(pdf_path: Path, status: str, message: str = "", timeout: float = 300) -> None:
@@ -167,8 +146,8 @@ def get_pdf_status(md_path: str) -> dict:
         return {"status": "pending", "message": "PDF is still being generated"}
 
 
-def _pandoc_failure_message(error: subprocess.CalledProcessError, pdf_path: Path) -> str:
-    """Pandoc may put the TeX error in stdout and download notes in stderr."""
+def _build_failure_message(error: subprocess.CalledProcessError, pdf_path: Path) -> str:
+    """Persist full diagnostics to .pdf.log and surface actionable error lines."""
     diagnostics = "\n".join(part for part in (error.stdout, error.stderr) if part) or str(error)
     try:
         pdf_path.with_suffix(".pdf.log").write_text(diagnostics, encoding="utf-8")
@@ -177,18 +156,16 @@ def _pandoc_failure_message(error: subprocess.CalledProcessError, pdf_path: Path
     lines = diagnostics.splitlines()
     selected = set()
     for index, line in enumerate(lines):
-        if re.search(r"error|^!|fatal", line, re.IGNORECASE):
+        if re.search(r"error|panicked|fatal", line, re.IGNORECASE):
             selected.update(range(index, min(index + 4, len(lines))))
     summary = "\n".join(lines[index] for index in sorted(selected))
-    if not summary:
-        summary = "\n".join(line for line in lines if not line.startswith("note: downloading"))
     return f"PDF 排版失败：{(summary or diagnostics)[-2500:]}"
 
 
 def convert_md_to_pdf(
     md_path: str, company_name: str = "", stock_code: str = "", analysis_date: str = "",
 ) -> Optional[str]:
-    """Render native Markdown with the vendored Eisvogel template; isolate failures."""
+    """Render native Markdown with Pandoc 3 + Typst; isolate failures and publish atomically."""
     pdf_path = Path(derive_pdf_path(str(md_path))).resolve()
     try:
         source = Path(md_path).resolve()
@@ -199,54 +176,65 @@ def convert_md_to_pdf(
         if not 0 < timeout <= 3600:
             raise ValueError("PDF_TIMEOUT_SECONDS 必须在 0 到 3600 秒之间。")
         _write_pdf_status(pdf_path, "pending", timeout=timeout)
-        pandoc, engine = _resolve_toolchain()
-        template = TEMPLATE_DIR / "eisvogel.latex"
-        theme = TEMPLATE_DIR / "finex-warm.tex"
+        pandoc, typst = _resolve_toolchain()
+        template = TEMPLATE_DIR / "finex-warm.typ"
         cover_art = TEMPLATE_DIR / "assets" / "finex-crayon-cover.png"
-        if not template.is_file() or not theme.is_file():
-            raise RuntimeError("PDF 模板缺失，请恢复 agents/src/utils/pdf_templates。")
+        layout_filter = TEMPLATE_DIR / "report-layout.lua"
+        if not template.is_file():
+            raise RuntimeError("PDF 模板缺失，请恢复 agents/src/utils/pdf_templates/finex-warm.typ。")
         if not cover_art.is_file():
             raise RuntimeError("封面插画缺失，请恢复 pdf_templates/assets/finex-crayon-cover.png。")
-        layout_filter = TEMPLATE_DIR / "report-layout.lua"
         if not layout_filter.is_file():
             raise RuntimeError("正文排版规则缺失，请恢复 pdf_templates/report-layout.lua。")
+
         report = prepare_report(content, company_name, stock_code, analysis_date)
-        logger.info("Generating Eisvogel PDF: %s", source.name)
+        logger.info("Generating Typst PDF: %s", source.name)
+        deadline = time.monotonic() + timeout
         with tempfile.TemporaryDirectory(prefix="finex-pdf-", dir=pdf_path.parent) as temporary:
             build_dir = Path(temporary)
             markdown = build_dir / "report.md"
             metadata = build_dir / "metadata.json"
+            typst_source = build_dir / "report.typ"
             output = build_dir / "report.pdf"
+            staged_cover = build_dir / cover_art.name
+            shutil.copyfile(cover_art, staged_cover)
             markdown.write_text(report.markdown, encoding="utf-8")
             metadata.write_text(json.dumps(report.metadata, ensure_ascii=False), encoding="utf-8")
-            command = [
+
+            pandoc_cmd = [
                 pandoc, "--sandbox",
                 "--from=markdown+lists_without_preceding_blankline-raw_tex-raw_html-yaml_metadata_block-raw_attribute-latex_macros",
-                "--standalone", "--template", str(template),
-                "--include-in-header", str(theme), "--metadata-file", str(metadata),
+                "--standalone", "--to=typst",
+                "--template", str(template),
+                "--metadata-file", str(metadata),
                 "--lua-filter", str(layout_filter),
-                # A template variable keeps the path literal (no Markdown escaping
-                # of underscores/spaces), regardless of the report's directory.
-                "--variable", f"titlepage-background={cover_art.resolve().as_posix()}",
-                f"--pdf-engine={engine}", "--table-of-contents", "--toc-depth=2",
+                "--variable", f"cover-image={staged_cover.name}",
+                "--table-of-contents", "--toc-depth=2",
                 "--number-sections",
-                "--resource-path", str(build_dir), "--output", str(output),
+                "--resource-path", str(build_dir),
+                "--output", str(typst_source),
+                str(markdown),
             ]
-            engine_name = Path(engine).stem.lower()
-            if engine_name == "xelatex":
-                command.append("--pdf-engine-opt=-no-shell-escape")
-            elif engine_name == "tectonic":
-                command.append("--pdf-engine-opt=--untrusted")
-            command.append(str(markdown))
-            _run_pandoc(command, cwd=str(build_dir), timeout=timeout)
+            _run_pandoc(pandoc_cmd, cwd=str(build_dir), timeout=timeout)
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(pandoc_cmd, timeout)
+            typst_cmd = [
+                typst, "compile",
+                "--root", str(build_dir),
+                str(typst_source), str(output),
+            ]
+            _run_pandoc(typst_cmd, cwd=str(build_dir), timeout=remaining)
+
             if not output.is_file():
-                raise RuntimeError("Pandoc 未生成 PDF 文件。")
+                raise RuntimeError("Typst 未生成 PDF 文件。")
             with output.open("rb") as stream:
                 if stream.read(5) != b"%PDF-":
-                    raise RuntimeError("Pandoc 输出不是有效的 PDF 文件。")
+                    raise RuntimeError("Typst 输出不是有效的 PDF 文件。")
                 stream.seek(max(0, output.stat().st_size - 1024))
                 if not stream.read().rstrip().endswith(b"%%EOF"):
-                    raise RuntimeError("Pandoc 输出的 PDF 不完整。")
+                    raise RuntimeError("Typst 输出的 PDF 不完整。")
             output.replace(pdf_path)
         _write_pdf_status(pdf_path, "ready")
         try:
@@ -257,9 +245,9 @@ def convert_md_to_pdf(
         return str(pdf_path)
     except Exception as exc:
         if isinstance(exc, subprocess.TimeoutExpired):
-            message = "PDF 排版超时，请检查字体/LaTeX 依赖或调整 PDF_TIMEOUT_SECONDS。"
+            message = "PDF 排版超时，请检查字体/Typst 依赖或调整 PDF_TIMEOUT_SECONDS。"
         elif isinstance(exc, subprocess.CalledProcessError):
-            message = _pandoc_failure_message(exc, pdf_path)
+            message = _build_failure_message(exc, pdf_path)
         else:
             message = f"PDF 生成失败：{exc}"
         logger.error("%s (%s)", message, md_path)

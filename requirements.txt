@@ -22,7 +22,7 @@ baostock>=0.9.3
 rapidfuzz>=3.9,<4
 pypinyin>=0.52,<1
 
-# PDF rendering uses Pandoc 3 + XeLaTeX/Tectonic (system/portable tools).
+# PDF rendering uses Pandoc 3 + Typst (system/portable tools, zero TeX packages).
 # Windows: powershell -ExecutionPolicy Bypass -File scripts/setup_pdf.ps1
 
 # Utilities

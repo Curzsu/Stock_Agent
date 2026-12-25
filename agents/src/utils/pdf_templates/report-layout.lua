@@ -158,16 +158,16 @@ local function labeled_table(list)
   end
   if #rows == 0 then return nil end
   return pandoc.utils.from_simple_table(pandoc.SimpleTable(
-    {}, {pandoc.AlignLeft, pandoc.AlignLeft}, {0.24, 0.76},
+    {}, {pandoc.AlignLeft, pandoc.AlignLeft}, {0.27, 0.73},
     {{pandoc.Plain({pandoc.Str('观察项')})}, {pandoc.Plain({pandoc.Str('数据与解读')})}}, rows
   ))
 end
 
 local function panel(block, environment)
-  local result = pandoc.List({pandoc.RawBlock('latex', '\\begin{' .. environment .. '}')})
+  local result = pandoc.List({pandoc.RawBlock('typst', '#' .. environment .. '[')})
   -- Use the summary quote as the panel content, rather than nesting two frames.
   if block.t == 'BlockQuote' then result:extend(block.content) else result:insert(block) end
-  result:insert(pandoc.RawBlock('latex', '\\end{' .. environment .. '}'))
+  result:insert(pandoc.RawBlock('typst', ']'))
   return result
 end
 
@@ -331,41 +331,42 @@ function Pandoc(doc)
   for _, block in ipairs(doc.blocks) do
     if block.t == 'Header' and block.level == level then
       if executive_open then
-        blocks:insert(pandoc.RawBlock('latex', '\\end{FinexExecutivePage}'))
+        blocks:insert(pandoc.RawBlock('typst', ']'))
         executive_open = false
       end
       section = pandoc.utils.stringify(block)
       if section == '一页摘要' then
         block.content = pandoc.Inlines({pandoc.Str('摘要')})
+        block.identifier = '摘要'
         section = '摘要'
       end
       summary_done = false
       if section == '摘要' then
-        blocks:insert(pandoc.RawBlock('latex', '\\begin{FinexExecutivePage}'))
+        blocks:insert(pandoc.RawBlock('typst', '#finex-executive-page['))
         executive_open = true
       end
     end
     local is_summary = section:find('摘要', 1, true) ~= nil
     local is_risk = section:find('风险', 1, true) ~= nil
     if is_risk and block.t == 'Header' and block.level == level then
-      blocks:insert(pandoc.RawBlock('latex', '\\Needspace{10\\baselineskip}'))
+      blocks:insert(pandoc.RawBlock('typst', '#finex-needspace(10em)'))
     end
     local is_table_section = section:find('基本面', 1, true) or section:find('估值', 1, true) or section:find('投资建议', 1, true)
     if block.t == 'BulletList' and is_table_section then block = labeled_table(block) or block end
     -- Never put a longtable, figure or raw content inside a breakable frame.
     local summary_safe = block.t == 'Para' or (block.t == 'BlockQuote' and #block.content == 1 and block.content[1].t == 'Para')
     if is_summary and not summary_done and summary_safe and (not executive_open or block.t == 'BlockQuote') then
-      blocks:extend(panel(block, 'FinexSummary'))
+      blocks:extend(panel(block, 'finex-summary'))
       summary_done = true
     elseif is_risk and (block.t == 'Para' or block.t == 'BulletList' or block.t == 'OrderedList') then
       local has_table = false
       pandoc.Div({block}):walk({Table = function() has_table = true end})
-      if has_table then blocks:insert(block) else blocks:extend(panel(block, 'FinexRisk')) end
+      if has_table then blocks:insert(block) else blocks:extend(panel(block, 'finex-risk')) end
     else
       blocks:insert(block)
     end
   end
-  if executive_open then blocks:insert(pandoc.RawBlock('latex', '\\end{FinexExecutivePage}')) end
+  if executive_open then blocks:insert(pandoc.RawBlock('typst', ']')) end
   doc.blocks = pandoc.Div(blocks):walk({
     traverse = 'topdown',
     Strong = function(el) return el, false end,

@@ -1,4 +1,4 @@
-"""Prepare lossless Markdown and Eisvogel metadata; theme lives in pdf_templates."""
+"""Prepare lossless Markdown and Typst report metadata; theme lives in pdf_templates."""
 
 import os
 import re
@@ -33,7 +33,7 @@ def _prepare_markdown(content: str) -> tuple[str, str, list[str]]:
     """Remove the duplicate cover title/TOC marker without discarding prose.
 
     Preserve fenced code verbatim. When an H1 report title is removed, promote
-    the remaining headings one level for Eisvogel's section numbering and TOC.
+    the remaining headings one level for section numbering and TOC.
     """
     lines = content.lstrip("\ufeff").splitlines()
     fence = None
@@ -129,50 +129,35 @@ def prepare_report(
         code = code.removeprefix(prefix)
     date = _plain_metadata_text(analysis_date) or datetime.now().strftime("%Y-%m-%d")
     cjk_font = os.getenv("PDF_CJK_FONT") or (
-        "Microsoft YaHei" if os.name == "nt" else "FandolHei-Regular.otf"
+        "Microsoft YaHei" if os.name == "nt" else "Noto Sans CJK SC"
     )
-    if re.search(r"[\\{}$%#&^_~\x00-\x1f\x7f]", cjk_font):
+    if re.search(r'[\\{}$%#&^_~"\'\[\]\x00-\x1f\x7f]', cjk_font):
         raise ValueError("PDF_CJK_FONT 包含无效字符")
-    latin_options = [
-        "BoldFont=texgyreheros-bold.otf",
-        "ItalicFont=texgyreheros-italic.otf",
-        "BoldItalicFont=texgyreheros-bolditalic.otf",
-    ]
+    if os.name == "nt":
+        body_fonts = ["Arial", cjk_font]
+        hand_fonts = ["Comic Sans MS", "KaiTi", cjk_font]
+        cover_fonts = ["Comic Sans MS", "YouYuan", cjk_font]
+        mono_fonts = ["Consolas", cjk_font]
+    else:
+        body_fonts = ["DejaVu Sans", cjk_font]
+        hand_fonts = ["DejaVu Sans", cjk_font]
+        cover_fonts = ["DejaVu Sans", cjk_font]
+        mono_fonts = ["DejaVu Sans Mono", cjk_font]
     metadata = {
         "title": company,
         "subtitle": f"综合分析报告  /  {code}" if code else "综合分析报告",
         "author": ["FINEX 研究手记"],
         "date": date,
-        "titlepage": True,
-        "titlepage-color": "FFF8EF",
-        "titlepage-text-color": "3F3A36",
-        "titlepage-rule-color": "D98267",
-        "titlepage-rule-height": 0,
         "toc-title": "阅读目录",
-        "toc-own-page": True,
-        "colorlinks": True,
-        "hyperrefoptions": ["hypertexnames=false"],
-        "linkcolor": "FinexClay",
-        "urlcolor": "FinexSageDark",
         "header-left": "FINEX  /  研究手记",
         "header-right": code or "综合分析报告",
         "footer-left": company,
         "footer-center": "慢慢读，认真想。",
-        "mainfont": "texgyreheros-regular.otf",
-        "mainfontoptions": latin_options,
-        "sansfont": "texgyreheros-regular.otf",
-        "sansfontoptions": latin_options,
-        "monofont": "lmmono10-regular.otf",
-        "CJKmainfont": cjk_font,
-        "CJKsansfont": cjk_font,
-        "CJKmonofont": cjk_font,
-        "CJKoptions": ["AutoFakeBold=1.8"],
-        "fontsize": "11pt",
-        "linestretch": 1.28,
-        "geometry": ["margin=23mm", "top=26mm", "headheight=18pt", "headsep=8mm"],
-        "table-use-row-colors": True,
-        "caption-justification": "raggedright",
-        "lang": "en-US",
+        "cjk-font": cjk_font,
+        "body-fonts": body_fonts,
+        "hand-fonts": hand_fonts,
+        "cover-fonts": cover_fonts,
+        "mono-fonts": mono_fonts,
         **_rating_metadata(forecasts),
     }
     return ReportDocument(markdown, metadata)

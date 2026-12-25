@@ -170,27 +170,21 @@ PDF 会测量摘要高度，无法清晰放入一页时明确报错，不裁切�
 
 ### 工具与字体
 
-模板固定使用 [Eisvogel 3.5.1](https://github.com/Wandmalfarbe/pandoc-latex-template/releases/tag/v3.5.1)，
-随项目分发并保留 BSD-3-Clause 许可证。FINEX 主题独立于上游模板，插画从本地资源加载，生成报告不调用图像模型。
-配色、字体样式与内容排版规则见 [PDF 模板说明](../agents/src/utils/pdf_templates/README.md)。
+PDF 排版使用 **Pandoc 3 + Typst**，主题模板为仓库内置的 [finex-warm.typ](../agents/src/utils/pdf_templates/finex-warm.typ)（零外部宏包依赖，完全离线毫秒级编译）。封面插画从本地资源加载，生成报告不调用图像模型。配色、字体样式与内容排版规则见 [PDF 模板说明](../agents/src/utils/pdf_templates/README.md)。
 
-Windows 安装脚本从官方 GitHub 发布页下载 Pandoc 3.13 和 Tectonic 0.17.0，并校验 SHA-256，工具位于项目 `.tools/pdf`。
-Tectonic 首次使用需联网下载 LaTeX 包，之后使用本地缓存；报告在本机排版。
-使用 TeX Live / MiKTeX 时需具备 XeLaTeX、xeCJK、TikZ、KOMA-Script 等包，详见
-[Eisvogel 所需宏包](https://github.com/Wandmalfarbe/pandoc-latex-template#required-latex-packages)。
+Windows 安装脚本从官方 GitHub 发布页下载 Pandoc 3.13 和 Typst 0.15.1，并校验 SHA-256，工具位于项目 `.tools/pdf`。Typst 编译时通过 `--root` 将文件读取严格限制在当次临时构建目录内，无需联网下载宏包；报告完全在本机离线排版。
 
 可在 `agents/.env` 配置工具、中文字体与超时，修改后重启服务：
 
 ```dotenv
 # 通常无需指定，自动发现项目便携工具和 PATH 中的程序
 # PANDOC_PATH=C:/path/to/pandoc.exe
-# PDF_LATEX_ENGINE=tectonic
+# TYPST_PATH=C:/path/to/typst.exe
 # PDF_CJK_FONT=Noto Sans CJK SC
 PDF_TIMEOUT_SECONDS=300
 ```
 
-默认优先使用 XeLaTeX，找不到时使用 Tectonic。中文正文字体在 Windows 为 Microsoft YaHei，
-其他平台为 FandolHei-Regular.otf；自定义字体必须已安装或在 LaTeX 字体库中可用。
+中文正文字体在 Windows 默认为 `Microsoft YaHei`（标题优先 `KaiTi`），其他平台默认为 `Noto Sans CJK SC`；自定义字体必须已安装在系统中（可通过 `typst fonts` 查看可用字体名）。
 
 重新排版旧 Markdown 不调用模型，旧 PDF 保持原样直到手动生成。
 每次生成使用独立临时目录，仅在成功后替换成品。字体缺失、工具缺失或超时会记录失败状态，前端停止等待，不下载半成品。
