@@ -1,5 +1,4 @@
 import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import { expect, test, type Page, type Route } from '@playwright/test';
 
 const preview = '/react-preview';
@@ -276,20 +275,8 @@ test('keeps partial results on synthesis failure and checks current state after 
 });
 
 for (const width of [1280, 390]) {
-  test(`keeps legacy report and history card surfaces at ${width}px`, async ({ context, page }) => {
-    const legacy = await context.newPage();
-    for (const tab of [legacy, page]) await tab.setViewportSize({ width, height: 900 });
-    const source = await readFile(resolve(__dirname, '../index.html'), 'utf8');
-    const css = await readFile(resolve(__dirname, '../workbench.css'), 'utf8');
-    await legacy.route('**/legacy-visual-baseline', (route) => route.fulfill({ contentType: 'text/html', body: source
-      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-      .replace(/<link\b[^>]*href="https:[^"]+"[^>]*>/gi, '')
-      .replace('id="workbenchReport" hidden', 'id="workbenchReport"')
-      .replace('id="historyGrid">', 'id="historyGrid"><div class="history-card">贵州茅台</div>'),
-    }));
-    await legacy.route('**/static/workbench.css', (route) => route.fulfill({ contentType: 'text/css', body: css }));
-    await legacy.goto('/legacy-visual-baseline');
-    await legacy.locator('#analysisSection').evaluate((element) => { element.classList.add('active'); });
+  test(`keeps report and history card surfaces and mobile layout at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
     await stubApi(page, async (route, path) => {
       if (path === '/api/history') {
         await route.fulfill({ json: { history: [{ analysis_id: 'visual', company_name: '贵州茅台', status: 'completed' }] } });
@@ -309,13 +296,23 @@ for (const width of [1280, 390]) {
     };
     await page.goto(`${preview}/`);
     const card = page.getByRole('region', { name: '历史报告' }).getByRole('listitem');
-    expect(await card.evaluate(surface)).toEqual(await legacy.locator('.history-card').evaluate(surface));
+    expect(await card.evaluate(surface)).toEqual([
+      'rgba(255, 255, 255, 0.7)',
+      '0px',
+      '18px',
+      'rgba(0, 0, 0, 0.1) 0px 8px 32px 0px, rgba(255, 255, 255, 0.5) 0px 1px 0px 0px inset',
+    ]);
     await card.getByRole('link').click();
     const report = page.getByRole('article');
     const header = report.locator('header');
     await expect(header.getByText('买入评级', { exact: true })).toBeInViewport();
     await expect(header.getByText('增持', { exact: true })).toBeInViewport();
-    expect(await report.evaluate(surface)).toEqual(await legacy.locator('#workbenchReport').evaluate(surface));
+    expect(await report.evaluate(surface)).toEqual([
+      'rgba(250, 247, 240, 0.72)',
+      '1px',
+      '28px 34px 27px 32px',
+      'rgba(69, 49, 23, 0.06) 0px 16px 56px 0px',
+    ]);
     expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }
