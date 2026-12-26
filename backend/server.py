@@ -43,7 +43,7 @@ import baostock as bs
 from dotenv import dotenv_values, load_dotenv
 from src.utils.api_settings import (
     API_ENV_KEYS, PROFILE_ENV_KEY, PROFILE_IDS, ApiSettings, ProfileId, SummaryProfile, SummaryProfileMode,
-    active_profile, current_api_settings, current_summary_api_settings, current_summary_mode, default_summary_mode,
+    active_profile, current_api_settings, current_summary_api_settings,
     read_summary_profile, summary_profile_env_keys, use_api_settings,
 )
 # Load .env from agents folder
@@ -501,7 +501,6 @@ class AnalysisStatus(BaseModel):
     api_profile: Optional[str] = None
     _api_settings: ApiSettings = PrivateAttr(default_factory=current_api_settings)
     _summary_settings: ApiSettings | None = PrivateAttr(default=None)
-    _summary_mode: str = PrivateAttr(default_factory=current_summary_mode)
     _store: TaskStore | None = PrivateAttr(default=None)
     _checkpoint_lock: asyncio.Lock = PrivateAttr(default_factory=asyncio.Lock)
 
@@ -752,8 +751,7 @@ async def run_managed_job(session: AnalysisStatus, operation, *args):
     report = None
     try:
         try:
-            with use_api_settings(session._api_settings, summary_settings=session._summary_settings,
-                                  summary_mode=session._summary_mode):
+            with use_api_settings(session._api_settings, summary_settings=session._summary_settings):
                 await asyncio.wait_for(operation(session.analysis_id, *args),
                                        timeout=WORKFLOW_TIMEOUT_SECONDS + 2 * BAOSTOCK_TIMEOUT_SECONDS)
             if session.status in ACTIVE_STATUSES:
@@ -788,8 +786,7 @@ async def run_managed_job(session: AnalysisStatus, operation, *args):
 def launch_job(session: AnalysisStatus, operation, *args):
     analysis_sessions[session.analysis_id] = session
     if session._store is None:
-        with use_api_settings(session._api_settings, summary_settings=session._summary_settings,
-                              summary_mode=session._summary_mode):
+        with use_api_settings(session._api_settings, summary_settings=session._summary_settings):
             asyncio.create_task(operation(session.analysis_id, *args))
         return
     task = asyncio.create_task(run_managed_job(session, operation, *args))
@@ -1074,7 +1071,7 @@ async def start_analysis(
         if store is not None:
             task_id, created = await task_db_call(
                 store.create, analysis_id, principal.user_id, idempotency_key, request.query, task_snapshot(session),
-                session.api_profile, (*session._api_settings, session._summary_mode), session._summary_settings,
+                session.api_profile, session._api_settings, session._summary_settings,
             )
             if not created:
                 return task_id
@@ -1165,7 +1162,7 @@ async def retry_failed_agent(
         else:
             session, settings = await task_db_call(store.retry, principal.user_id, analysis_id, prepare)
             session._store = store
-            secret, url, model, session._summary_mode, summary_settings = settings
+            secret, url, model, summary_settings = settings
             session._api_settings = ApiSettings(secret, url, model)
             session._summary_settings = ApiSettings(*summary_settings) if summary_settings is not None else None
         launch_job(session, retry_agent_and_summary, agent_key)
@@ -1403,7 +1400,6 @@ class ApiProfileView(ApiProviderView):
 
 class ApiProfilesView(BaseModel):
     active_profile: ProfileId
-    local_summary_enabled: bool
     profiles: dict[ProfileId, ApiProfileView]
 
 
@@ -1462,7 +1458,6 @@ def provider_view(settings: ApiSettings) -> dict:
 def profiles_view(profiles: dict[ProfileId, ModelProfile]) -> dict:
     return {
         "active_profile": active_profile(),
-        "local_summary_enabled": default_summary_mode() == "local",
         "profiles": {
             profile: {
                 **provider_view(settings.analysis),
@@ -1553,11 +1548,6 @@ async def test_api_profile(profile: ProfileId, config: ApiProfileRequest | None 
                            role: Literal["analysis", "summary"] = "analysis"):
     selected = merge_profile(config or ApiProfileRequest(), read_profiles()[profile])
     if role == "summary":
-        if selected.summary.mode == "inherit" and default_summary_mode() == "local":
-            return {
-                "ok": False, "error": "当前使用本地 FinR1，连接测试适用于 API 模式",
-                "checks": {name: {"status": "skipped", "message": "使用本地模型"} for name in ("chat", "tools")},
-            }
         return await test_api_settings(selected.summary.resolve(selected.analysis), require_tools=False)
     return await test_api_settings(selected.analysis)
 

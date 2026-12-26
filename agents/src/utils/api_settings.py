@@ -52,7 +52,6 @@ def read_summary_profile(profile: ProfileId, values: Mapping[str, str | None]) -
 
 _analysis_settings: ContextVar[ApiSettings | None] = ContextVar("analysis_api_settings", default=None)
 _summary_settings: ContextVar[ApiSettings | None] = ContextVar("summary_api_settings", default=None)
-_summary_mode: ContextVar[str | None] = ContextVar("analysis_summary_mode", default=None)
 
 
 def current_api_settings() -> ApiSettings:
@@ -60,19 +59,6 @@ def current_api_settings() -> ApiSettings:
     if settings is not None:
         return settings
     return ApiSettings(*(os.getenv(key, "") for key in API_ENV_KEYS))
-
-
-def default_summary_mode() -> str:
-    return os.getenv("USE_LOCAL_MODEL", "api").lower()
-
-
-def current_summary_mode() -> str:
-    mode = _summary_mode.get()
-    if mode is not None:
-        return mode
-    if read_summary_profile(active_profile(), os.environ).mode != "inherit":
-        return "api"
-    return default_summary_mode()
 
 
 def current_summary_api_settings() -> ApiSettings:
@@ -83,14 +69,11 @@ def current_summary_api_settings() -> ApiSettings:
 
 
 @contextmanager
-def use_api_settings(settings: ApiSettings, *, summary_settings: ApiSettings | None = None,
-                     summary_mode: str | None = None):
+def use_api_settings(settings: ApiSettings, *, summary_settings: ApiSettings | None = None):
     token = _analysis_settings.set(settings)
     summary_token = _summary_settings.set(summary_settings if summary_settings is not None else settings)
-    mode_token = _summary_mode.set(summary_mode)
     try:
         yield
     finally:
-        _summary_mode.reset(mode_token)
         _summary_settings.reset(summary_token)
         _analysis_settings.reset(token)

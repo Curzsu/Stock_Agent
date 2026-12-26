@@ -45,7 +45,7 @@
 
 - 不配置真实 API key，也不复制本机 .env；测试使用假配置和 mock，不消耗模型额度。
 - 修正已知 mock 缺口，测试不访问真实模型、行情和新闻服务；不额外建设覆盖所有子进程的网络拦截框架。
-- 设置 `PYTHONUTF8=1`、`PYTHONIOENCODING=utf-8`、`TZ=Asia/Shanghai`、`USE_LOCAL_MODEL=api`；runner 捕获输出时显式使用 UTF-8。
+- 设置 `PYTHONUTF8=1`、`PYTHONIOENCODING=utf-8`、`TZ=Asia/Shanghai`；runner 捕获输出时显式使用 UTF-8。
 - 缓存包下载目录，不缓存整套虚拟环境；缓存键关联依赖文件、Python 和系统。
 - 根应用暂沿用 requirements.txt，不把依赖管理迁移或全量锁文件建设作为首版 CI 的前提。依赖下限可能导致版本漂移，这是明确保留的限制；出现依赖兼容问题时固定相关版本。MCP 继续检查现有锁文件一致性。
 - 默认 `permissions: contents: read`，checkout 不保留写凭证，Actions 固定完整 commit SHA。不使用 pull_request_target 执行 PR 代码。

@@ -249,16 +249,6 @@ class TestPostApiConfig(unittest.TestCase):
             self.assertEqual(self.client.put("/api/config/profiles/B?activate=true", json={}).status_code, 422)
             self.assertEqual(self.client.get("/api/config/profiles").json()["active_profile"], "A")
 
-    def test_legacy_local_summary_does_not_probe_a_remote_provider(self):
-        settings = {"USE_LOCAL_MODEL": "local", "OPENAI_COMPATIBLE_API_KEY": "fixture-key",
-                    "OPENAI_COMPATIBLE_BASE_URL": "https://analysis.example/v1", "OPENAI_COMPATIBLE_MODEL": "flash"}
-        with patch.dict(os.environ, settings, clear=True), patch.object(self.server, "ChatOpenAI") as llm:
-            self.assertTrue(self.client.get("/api/config/profiles").json()["local_summary_enabled"])
-            result = self.client.post("/api/config/profiles/A/test?role=summary", json={}).json()
-            self.assertFalse(result["ok"])
-            self.assertEqual(result["checks"]["chat"]["status"], "skipped")
-            llm.assert_not_called()
-
     def test_running_analysis_keeps_original_provider_when_profile_changes(self):
         from src.utils.api_settings import current_api_settings, current_summary_api_settings
 

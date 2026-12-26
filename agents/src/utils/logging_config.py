@@ -18,10 +18,6 @@ def setup_logger(name: str, log_dir: Optional[str] = None) -> logging.Logger:
     logging.getLogger().setLevel(logging.DEBUG)
     
     # 抑制第三方库的冗余输出
-    logging.getLogger("transformers").setLevel(logging.ERROR)
-    logging.getLogger("accelerate").setLevel(logging.ERROR)
-    logging.getLogger("torch").setLevel(logging.ERROR)
-    logging.getLogger("huggingface_hub").setLevel(logging.ERROR)
     logging.getLogger("requests").setLevel(logging.ERROR)
     logging.getLogger("urllib3").setLevel(logging.ERROR)
     logging.getLogger("langchain").setLevel(logging.WARNING)

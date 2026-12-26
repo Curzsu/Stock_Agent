@@ -17,22 +17,11 @@ start_node → [fundamental_analyst, technical_analyst, value_analyst] → summa
 # 导入必要的模块和依赖
 # ============================================================================
 
-# 在导入其他模块之前设置环境变量，抑制无用输出
+# 在导入其他模块之前设置日志级别，抑制无用输出
 import os
 import sys
-
-# 设置环境变量来抑制transformers和其他库的冗余输出
-os.environ["TRANSFORMERS_VERBOSITY"] = "error"  # 只显示错误信息
-os.environ["TOKENIZERS_PARALLELISM"] = "false"  # 禁用tokenizer并行化警告
-os.environ["CUDA_LAUNCH_BLOCKING"] = "1"  # 减少CUDA相关输出
-os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "max_split_size_mb:128"  # 减少内存分配信息
-
-# 设置日志级别，抑制第三方库的INFO级别输出
 import logging
-logging.getLogger("transformers").setLevel(logging.ERROR)
-logging.getLogger("accelerate").setLevel(logging.ERROR)
-logging.getLogger("torch").setLevel(logging.ERROR)
-logging.getLogger("huggingface_hub").setLevel(logging.ERROR)
+
 logging.getLogger("requests").setLevel(logging.ERROR)
 logging.getLogger("urllib3").setLevel(logging.ERROR)
 

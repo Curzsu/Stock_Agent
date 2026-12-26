@@ -112,7 +112,6 @@ npm run build --prefix frontend
 OPENAI_COMPATIBLE_API_KEY=your-api-key
 OPENAI_COMPATIBLE_BASE_URL=https://your-provider.example/v1
 OPENAI_COMPATIBLE_MODEL=your-model-id
-USE_LOCAL_MODEL=api
 FINEX_MODEL_CONFIG_KEY=your-fernet-key
 ```
 

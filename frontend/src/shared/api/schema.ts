@@ -783,8 +783,6 @@ export interface components {
              * @enum {string}
              */
             active_profile: "A" | "B" | "C" | "D" | "E";
-            /** Local Summary Enabled */
-            local_summary_enabled: boolean;
             /** Profiles */
             profiles: {
                 [key: string]: components["schemas"]["ApiProfileView"];

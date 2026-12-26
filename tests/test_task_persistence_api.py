@@ -224,13 +224,12 @@ class TestTaskPersistenceApi(unittest.TestCase):
             self.assertEqual(server.current_api_settings().model, "model-original")
             self.assertEqual(current_summary_api_settings(),
                              (summary_key, "https://summary.example/v1", "summary-original"))
-            self.assertEqual(server.current_summary_mode(), "api")
             self.assertEqual(agent, "news")
             self.write_report(server.analysis_sessions[task_id], "second")
 
         with patch.dict(os.environ, {"OPENAI_COMPATIBLE_API_KEY": "different-key", "OPENAI_COMPATIBLE_MODEL": "new-model",
                                      "FINEX_API_ACTIVE_PROFILE": "B", "FINEX_API_B_SUMMARY_MODE": "model",
-                                     "FINEX_API_B_SUMMARY_MODEL": "new-summary-model", "USE_LOCAL_MODEL": "local"}), \
+                                     "FINEX_API_B_SUMMARY_MODEL": "new-summary-model"}), \
                 patch.object(server, "retry_agent_and_summary", AsyncMock(side_effect=retry)) as retried, \
                 TestClient(server.app, base_url=ORIGIN, client=("127.0.0.1", 50000)) as manager:
             alice = self.browser("alice", manager)
@@ -271,7 +270,7 @@ class TestTaskPersistenceApi(unittest.TestCase):
         with psycopg.connect(self.database_url, row_factory=psycopg.rows.dict_row) as conn:
             conn.execute("INSERT INTO model_config_versions (id, profile, fingerprint, ciphertext) VALUES (%s, %s, %s, %s)",
                          (version_id, "A", version_id.hex, encrypted))
-            self.assertEqual(read_version(conn, key, version_id), (*legacy[1:], None))
+            self.assertEqual(read_version(conn, key, version_id), (*legacy[1:4], None))
 
     def write_report(self, task, text):
         root = Path(server.report_metadata_for(task)["report_dir"])
