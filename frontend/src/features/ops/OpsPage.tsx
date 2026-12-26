@@ -78,11 +78,10 @@ function ProviderFields({ saved, draft, modelOnly = false, onEdit }: {
   </>;
 }
 
-function ProfileForm({ id, saved, draft, localSummaryEnabled, onDraftChange, action }: {
+function ProfileForm({ id, saved, draft, onDraftChange, action }: {
   id: ProfileId;
   saved: Profiles['profiles'][ProfileId];
   draft: ProfileDraft;
-  localSummaryEnabled: boolean;
   onDraftChange: (draft: ProfileDraft) => void;
   action: ReturnType<typeof useAction>;
 }) {
@@ -145,13 +144,13 @@ function ProfileForm({ id, saved, draft, localSummaryEnabled, onDraftChange, act
           <label>用模方式<select value={summaryMode} onChange={(event) => edit({
             ...draft, summary: { ...summaryDraft, mode: event.target.value as SummaryMode },
           })}>
-            <option value="inherit">{localSummaryEnabled ? '使用本地 FinR1' : '沿用四维分析配置'}</option>
+            <option value="inherit">沿用四维分析配置</option>
             <option value="model">仅更换模型</option>
             <option value="custom">独立配置</option>
           </select></label>
           {summaryMode !== 'inherit' && <ProviderFields saved={saved?.summary} draft={summaryDraft} modelOnly={summaryMode === 'model'}
             onEdit={(field, value) => edit({ ...draft, summary: { ...summaryDraft, [field]: value } })} />}
-          <div className={styles.actions}><button type="button" disabled={localSummaryEnabled && summaryMode === 'inherit'}
+          <div className={styles.actions}><button type="button"
             onClick={() => testConnection('summary')}>测试综合连接</button></div>
         </fieldset>
         <div className={styles.actions}>
@@ -195,7 +194,7 @@ export function ModelProfiles({ showHeading = true }: { showHeading?: boolean })
           ))}
         </div>
         <p className={styles.configNote}>新分析使用当前启用的配置。</p>
-        <ProfileForm key={id} id={id} saved={data.profiles[id]} draft={drafts[id] ?? {}} localSummaryEnabled={data.local_summary_enabled}
+        <ProfileForm key={id} id={id} saved={data.profiles[id]} draft={drafts[id] ?? {}}
           onDraftChange={(draft) => setDrafts((previous) => ({ ...previous, [id]: draft }))} action={action} />
         {action.feedback}
       </> : <LoadStatus error={profiles.error} reload={() => { void profiles.refetch(); }} />}

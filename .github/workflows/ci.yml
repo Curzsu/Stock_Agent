@@ -63,7 +63,6 @@ jobs:
       PYTHONUTF8: "1"
       PYTHONIOENCODING: utf-8
       PYTHON_DOTENV_DISABLED: "1"
-      USE_LOCAL_MODEL: api
       LANGSMITH_TRACING: "false"
       FINEX_REQUIRE_PANDOC: "1"
       PDF_CJK_FONT: "WenQuanYi Zen Hei"

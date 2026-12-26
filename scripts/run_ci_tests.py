@@ -46,7 +46,6 @@ def run_file(path: Path, timeout: float = 180) -> int:
                 "PYTHONUTF8": "1",
                 "PYTHONIOENCODING": "utf-8",
                 "PYTHON_DOTENV_DISABLED": "1",
-                "USE_LOCAL_MODEL": "api",
                 "LANGSMITH_TRACING": "false",
             },
             capture_output=True,

@@ -5,8 +5,6 @@ Summary Agent: Consolidates analyses from other agents into a final report.
 import os
 import time
 import asyncio
-from concurrent.futures import ThreadPoolExecutor
-from threading import Event
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any
@@ -15,7 +13,7 @@ from uuid import uuid4
 
 from src.utils.state_definition import AgentState
 from src.utils.logging_config import setup_logger, ERROR_ICON, SUCCESS_ICON, WAIT_ICON
-from src.utils.api_settings import current_summary_api_settings, current_summary_mode
+from src.utils.api_settings import current_summary_api_settings
 from src.utils.execution_logger import get_execution_logger
 from src.utils.pdf_converter import start_pdf_generation
 from src.utils.agent_config import REACT_TIMEOUT_SECONDS
@@ -31,9 +29,6 @@ from dotenv import load_dotenv
 load_dotenv(override=True)
 
 logger = setup_logger(__name__)
-
-# 工作线程按需启动。超时不会强制终止正在加载的模型，重试必须等它释放显存。
-_finr1_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="finr1")
 
 
 def report_filename(prefix: str, timestamp: str) -> str:
@@ -102,114 +97,6 @@ def truncate_report_at_baseline_time(report_content: str, current_time_info: str
     return report_content
 
 
-def load_finr1_model(model_path="/root/code/Finance/FinR1"):
-    """加载FinR1模型"""
-    logger.info(f"{WAIT_ICON} Loading FinR1 model from {model_path}...")
-
-    try:
-        # 延迟导入：torch/transformers 仅在本地模型路径下需要，避免 API 路径下加载耗时依赖
-        import torch
-        from transformers import AutoTokenizer, AutoModelForCausalLM
-
-        # 加载tokenizer
-        tokenizer = AutoTokenizer.from_pretrained(model_path)
-
-        # 加载模型
-        model = AutoModelForCausalLM.from_pretrained(
-            model_path,
-            torch_dtype=torch.float16,
-            device_map="auto",
-            trust_remote_code=True
-        )
-        
-        model.eval()
-        logger.info(f"{SUCCESS_ICON} FinR1 model loaded successfully")
-        return model, tokenizer
-    
-    except Exception as e:
-        logger.error(f"{ERROR_ICON} Failed to load FinR1 model: {e}")
-        raise e
-
-
-def generate_report_with_finr1(model, tokenizer, prompt, max_new_tokens=5000, *, cancel_event=None):
-    """使用FinR1模型生成报告"""
-
-    try:
-        # 延迟导入：与 load_finr1_model 一致，仅在本地模型路径下需要
-        import torch
-
-        # 编码输入
-        inputs = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=4096)
-        inputs = {k: v.to(model.device) for k, v in inputs.items()}
-
-        def should_stop(input_ids, scores, **kwargs):
-            return cancel_event.is_set()
-        
-        # 生成预测
-        with torch.no_grad():
-            outputs = model.generate(
-                **inputs,
-                stopping_criteria=[should_stop] if cancel_event is not None else None,
-                max_new_tokens=max_new_tokens,
-                do_sample=True,
-                temperature=0.3,
-                pad_token_id=tokenizer.eos_token_id,
-                eos_token_id=tokenizer.eos_token_id
-            )
-        
-        # 解码输出
-        generated_text = tokenizer.decode(outputs[0], skip_special_tokens=True)
-        
-        # 提取生成的报告部分（移除输入提示）
-        # 方法1：尝试通过字符串匹配移除输入提示
-        if prompt in generated_text:
-            report = generated_text[len(prompt):].strip()
-        else:
-            # 方法2：如果字符串匹配失败，尝试通过token长度来提取
-            input_length = len(tokenizer.encode(prompt, return_tensors="pt")[0])
-            output_length = len(outputs[0])
-            
-            if output_length > input_length:
-                # 只保留新生成的部分
-                new_tokens = outputs[0][input_length:]
-                report = tokenizer.decode(new_tokens, skip_special_tokens=True).strip()
-            else:
-                # 如果无法确定，返回完整文本但尝试清理
-                report = generated_text.strip()
-        
-        return report
-    
-    except Exception as e:
-        logger.error(f"{ERROR_ICON} Error generating report with FinR1: {e}")
-        raise e
-
-
-def _run_finr1(prompt: str, cancel_event: Event) -> str:
-    model, tokenizer = load_finr1_model()
-    if cancel_event.is_set():
-        # 加载期间调用方已超时或取消，跳过生成。
-        raise asyncio.CancelledError
-    return generate_report_with_finr1(model, tokenizer, prompt, cancel_event=cancel_event)
-
-
-async def _generate_local_report(prompt: str) -> str:
-    cancel_event = Event()
-    future = asyncio.get_running_loop().run_in_executor(_finr1_executor, _run_finr1, prompt, cancel_event)
-    try:
-        return await asyncio.wait_for(future, timeout=REACT_TIMEOUT_SECONDS)
-    except asyncio.TimeoutError as exc:
-        raise TimeoutError(f"本地 FinR1 汇总超时（{REACT_TIMEOUT_SECONDS:g} 秒）") from exc
-    finally:
-        cancel_event.set()
-
-
-def get_model_choice():
-    """获取模型选择，默认选择API"""
-    # 可以通过环境变量控制模型选择
-    model_choice = current_summary_mode()
-    return model_choice
-
-
 async def summary_agent(state: AgentState) -> Dict[str, Any]:
     """
     整合基本面、技术面和估值分析的结果
@@ -273,10 +160,6 @@ async def summary_agent(state: AgentState) -> Dict[str, Any]:
     company_name = current_data.get("company_name", "Unknown Company")
 
     try:
-        # 获取模型选择
-        model_choice = get_model_choice()
-        logger.info(f"{WAIT_ICON} SummaryAgent: Using model choice: {model_choice}")
-
         # 获取当前时间信息，用于报告中的时间标注
         current_time_info = current_data.get("current_time_info", "未知时间")
         current_date = current_data.get("current_date", "未知日期")
@@ -399,102 +282,65 @@ async def summary_agent(state: AgentState) -> Dict[str, Any]:
         Just write pure Markdown content directly.
         """
 
-        # 根据模型选择决定使用哪种方式生成报告
-        if model_choice == "local":
-            # 使用本地FinR1模型
-            logger.info(f"{WAIT_ICON} SummaryAgent: Using local FinR1 model...")
-            
-            # 记录模型配置信息
-            model_config = {
-                "model": "FinR1",
-                "temperature": 0.3,
-                "max_tokens": 5000,
-                "model_path": "/root/code/Finance/FinR1"
-            }
+        # 使用 OpenAI 兼容 API 接口生成综合报告
+        logger.info(f"{WAIT_ICON} SummaryAgent: Using OpenAI API...")
+        
+        # 创建OpenAI模型（使用直接API调用，而不是ReAct框架进行汇总）
+        api_key, base_url, model_name = current_summary_api_settings()
 
-            # 组合完整的提示词
-            full_prompt = f"{system_prompt}\n\n{user_prompt}"
+        # 验证必要的环境变量是否存在
+        if not all([api_key, base_url, model_name]):
+            logger.error(
+                f"{ERROR_ICON} SummaryAgent: Missing OpenAI environment variables.")
+            current_data["summary_error"] = "Missing OpenAI environment variables."
 
-            # 记录LLM交互开始时间
-            llm_start_time = time.time()
+            # 记录 Agent执行失败
+            execution_logger.log_agent_complete(agent_name, current_data, time.time(
+            ) - agent_start_time, False, "Missing OpenAI environment variables")
 
-            # 使用FinR1模型生成最终报告
-            final_report = await _generate_local_report(full_prompt)
+            return {"data": current_data, "messages": messages}
 
-            # 记录LLM交互执行时间
-            llm_execution_time = time.time() - llm_start_time
+        # 记录模型配置信息
+        model_config = {
+            "model": model_name,
+            "temperature": 0.3,
+            "max_tokens": summary_max_tokens(),
+            "api_base": base_url
+        }
 
-        else:
-            # 默认使用API接口
-            logger.info(f"{WAIT_ICON} SummaryAgent: Using OpenAI API...")
-            
-            # 创建OpenAI模型（使用直接API调用，而不是ReAct框架进行汇总）
-            api_key, base_url, model_name = current_summary_api_settings()
+        # 准备汇总提示词消息列表
+        summary_prompt_messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt}
+        ]
 
-            # 验证必要的环境变量是否存在
-            if not all([api_key, base_url, model_name]):
-                logger.error(
-                    f"{ERROR_ICON} SummaryAgent: Missing OpenAI environment variables.")
-                current_data["summary_error"] = "Missing OpenAI environment variables."
+        # 使用ChatOpenAI模型
+        # 延迟导入：langchain_openai 可能拉起较重依赖，
+        # 仅在真正调用 API 时导入，避免模块导入阶段耗时过长
+        from src.utils.chat_model import ChatOpenAI
+        logger.info(f"{WAIT_ICON} SummaryAgent: Creating ChatOpenAI with model {model_name}")
+        llm = ChatOpenAI(
+            model=model_name,
+            api_key=api_key,
+            base_url=base_url,
+            temperature=0.3,  # 保持一致性和稳定性
+            max_tokens=model_config["max_tokens"]
+        )
 
-                # 记录 Agent执行失败
-                execution_logger.log_agent_complete(agent_name, current_data, time.time(
-                ) - agent_start_time, False, "Missing OpenAI environment variables")
+        # 记录LLM交互开始时间
+        llm_start_time = time.time()
 
-                return {"data": current_data, "messages": messages}
+        # 调用LLM生成最终报告
+        # 用 asyncio.wait_for 加超时（与 4 个分析 Agent 一致），防止 LLM API
+        # 挂起/连接被丢弃时永久等待。超时后抛 TimeoutError，由下方 except
+        # 分支降级生成错误报告，保证工作流能正常结束而非永久卡住。
+        final_report = await asyncio.wait_for(
+            generate_summary(llm, summary_prompt_messages, execution_logger, model_config),
+            timeout=REACT_TIMEOUT_SECONDS
+        )
 
-            # 记录模型配置信息
-            model_config = {
-                "model": model_name,
-                "temperature": 0.3,
-                "max_tokens": summary_max_tokens(),
-                "api_base": base_url
-            }
-
-            # 准备汇总提示词消息列表
-            summary_prompt_messages = [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
-            ]
-
-            # 使用ChatOpenAI模型
-            # 延迟导入：langchain_openai 会拉起 torch/transformers（约 12s），
-            # 仅在走 API 路径时才需要，避免模块导入阶段就加载重依赖
-            from src.utils.chat_model import ChatOpenAI
-            logger.info(f"{WAIT_ICON} SummaryAgent: Creating ChatOpenAI with model {model_name}")
-            llm = ChatOpenAI(
-                model=model_name,
-                api_key=api_key,
-                base_url=base_url,
-                temperature=0.3,  # 保持一致性和稳定性
-                max_tokens=model_config["max_tokens"]
-            )
-
-            # 记录LLM交互开始时间
-            llm_start_time = time.time()
-
-            # 调用LLM生成最终报告
-            # 用 asyncio.wait_for 加超时（与 4 个分析 Agent 一致），防止 LLM API
-            # 挂起/连接被丢弃时永久等待。超时后抛 TimeoutError，由下方 except
-            # 分支降级生成错误报告，保证工作流能正常结束而非永久卡住。
-            final_report = await asyncio.wait_for(
-                generate_summary(llm, summary_prompt_messages, execution_logger, model_config),
-                timeout=REACT_TIMEOUT_SECONDS
-            )
-
-            # 记录LLM交互执行时间
-            llm_execution_time = time.time() - llm_start_time
-
-        # 记录LLM交互详情，用于后续分析和优化
-        if model_choice == "local":
-            execution_logger.log_llm_interaction(
-                agent_name=agent_name,
-                interaction_type="summary_generation",
-                input_messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
-                output_content=final_report,
-                model_config=model_config,
-                execution_time=llm_execution_time
-            )
+        # 记录LLM交互执行时间
+        llm_execution_time = time.time() - llm_start_time
 
         # 移除任何可能出现的markdown代码块标记
         final_report = final_report.replace(

@@ -13,7 +13,7 @@ test('research home opens the existing model API profiles in a dialog', async ({
     if (url.pathname === '/api/market-kline') return route.fulfill({ json: { ok: false, error: '离线测试' } });
     if (url.pathname === '/api/config/profiles') {
       reads++;
-      return route.fulfill({ json: { active_profile: active, local_summary_enabled: false, profiles } });
+      return route.fulfill({ json: { active_profile: active, profiles } });
     }
     if (url.pathname === '/api/config/profiles/B/test') {
       if (url.searchParams.get('role') === 'summary') {
@@ -41,7 +41,7 @@ test('research home opens the existing model API profiles in a dialog', async ({
         profiles.B.model = update.model;
         profiles.B.summary = { mode: 'custom', has_api_key: true, base_url: update.summary.base_url, model: update.summary.model };
       }
-      return route.fulfill({ json: { active_profile: active, local_summary_enabled: false, profiles } });
+      return route.fulfill({ json: { active_profile: active, profiles } });
     }
     return route.fulfill({ status: 404, json: { detail: 'Unknown fixture request' } });
   });
@@ -108,11 +108,11 @@ test('local operations can switch model profiles, manage accounts and delete a t
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
     const method = route.request().method();
-    if (url.pathname === '/api/config/profiles') return route.fulfill({ json: { active_profile: active, local_summary_enabled: true, profiles } });
+    if (url.pathname === '/api/config/profiles') return route.fulfill({ json: { active_profile: active, profiles } });
     if (url.pathname === '/api/config/profiles/B' && url.searchParams.get('activate') === 'true' && method === 'PUT') {
       profiles.B.model = route.request().postDataJSON().model;
       active = 'B';
-      return route.fulfill({ json: { active_profile: active, local_summary_enabled: true, profiles } });
+      return route.fulfill({ json: { active_profile: active, profiles } });
     }
     if (url.pathname === '/api/config/profiles/B/test' && method === 'POST') {
       return route.fulfill({ json: { ok: true, message: '测试连接正常' } });
@@ -138,8 +138,8 @@ test('local operations can switch model profiles, manage accounts and delete a t
   page.on('dialog', (dialog) => { void dialog.accept(); });
   await page.goto('/ops');
   await expect(page.getByRole('heading', { name: 'FINEX 本机运维' })).toBeVisible();
-  await expect(page.getByRole('option', { name: '使用本地 FinR1' })).toBeAttached();
-  await expect(page.getByRole('button', { name: '测试综合连接' })).toBeDisabled();
+  await expect(page.getByRole('option', { name: '沿用四维分析配置' })).toBeAttached();
+  await expect(page.getByRole('button', { name: '测试综合连接' })).toBeEnabled();
   await page.getByRole('button', { name: 'B', exact: true }).click();
   await page.getByLabel('Model', { exact: true }).fill('trial-model');
   await page.getByRole('button', { name: '测试连接' }).click();
