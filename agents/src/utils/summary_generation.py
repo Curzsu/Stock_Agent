@@ -50,7 +50,9 @@ async def generate_summary(llm, messages, execution_logger, model_config):
         if reason in {"length", "max_tokens"} and attempt == 1:
             retry_reason = "因长度限制被截断"
             continue
-        report = polish_report_markdown(extract_analysis_text({"messages": [response]}))
+        raw_report = extract_analysis_text({"messages": [response]})
+        raw_report = raw_report.replace("```markdown", "").replace("```", "").strip()
+        report = polish_report_markdown(raw_report)
         try:
             validate_executive_summary(report)
         except ValueError as exc:

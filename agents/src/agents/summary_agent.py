@@ -23,10 +23,6 @@ from src.utils.report_presentation import REPORT_STYLE_GUIDANCE, polish_report_m
 from src.utils.executive_summary import (
     EXECUTIVE_SUMMARY_GUIDANCE, add_summary_identity, validate_executive_summary,
 )
-from dotenv import load_dotenv
-
-# 从.env文件加载环境变量
-load_dotenv(override=True)
 
 logger = setup_logger(__name__)
 
@@ -40,6 +36,34 @@ def report_directory(state: AgentState) -> Path:
     task_dir = state.get("metadata", {}).get("report_dir")
     root = Path(task_dir) if task_dir else Path(__file__).resolve().parents[2] / "reports"
     return root / "md"
+
+
+def _save_markdown_report(
+    state: AgentState,
+    content: str,
+    *,
+    kind: str,
+    company_name: str,
+    stock_code: str,
+    user_query: str,
+) -> str:
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    if stock_code == "Unknown Stock":
+        query_based_name = user_query.replace(" ", "_").replace("分析", "").strip() or "financial_analysis"
+        safe_file_prefix = f"{kind}_{query_based_name}"
+    else:
+        safe_company_name = company_name.replace(" ", "_").replace(".", "")
+        if safe_company_name == "Unknown_Company":
+            safe_company_name = user_query.replace(" ", "_").replace("分析", "").strip() or "company"
+        clean_stock_code = stock_code.replace("sh.", "").replace("sz.", "")
+        safe_file_prefix = f"{kind}_{safe_company_name}_{clean_stock_code}"
+
+    reports_dir = report_directory(state)
+    os.makedirs(reports_dir, exist_ok=True)
+    report_path = os.path.join(reports_dir, report_filename(safe_file_prefix, timestamp))
+    with open(report_path, "w", encoding="utf-8") as f:
+        f.write(content)
+    return report_path
 
 
 def truncate_report_at_baseline_time(report_content: str, current_time_info: str) -> str:
@@ -342,14 +366,11 @@ async def summary_agent(state: AgentState) -> Dict[str, Any]:
         # 记录LLM交互执行时间
         llm_execution_time = time.time() - llm_start_time
 
-        # 移除任何可能出现的markdown代码块标记
-        final_report = final_report.replace(
-            "```markdown", "").replace("```", "").strip()
-        
         # 使用正则表达式截断"分析基准时间"那一行之后的内容
-        final_report = truncate_report_at_baseline_time(final_report, current_time_info)
-        final_report = polish_report_markdown(require_analysis_text(final_report))
-        validate_executive_summary(final_report)
+        truncated_report = truncate_report_at_baseline_time(final_report, current_time_info)
+        if truncated_report != final_report:
+            final_report = polish_report_markdown(require_analysis_text(truncated_report))
+            validate_executive_summary(final_report)
         missing_dimensions = tuple(
             label for key, label in (
                 ("fundamental", "基本面"), ("technical", "技术面"),
@@ -366,40 +387,10 @@ async def summary_agent(state: AgentState) -> Dict[str, Any]:
         logger.debug(f"Final report preview: {final_report[:300]}...")
 
         # 将报告保存到Markdown文件
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-
-        # 处理公司名称和股票代码，确保文件名有意义
-        if stock_code == "Unknown Stock" or stock_code == "Extracted from analysis":
-            # 从用户查询中提取更有意义的名称
-            query_based_name = user_query.replace(
-                " ", "_").replace("分析", "").strip()
-            if not query_based_name:
-                query_based_name = "financial_analysis"
-            safe_file_prefix = f"report_{query_based_name}"
-        else:
-            # 正常情况下使用公司名称和股票代码
-            safe_company_name = company_name.replace(" ", "_").replace(".", "")
-            if safe_company_name == "Unknown_Company" or safe_company_name == "Extracted_from_analysis":
-                safe_company_name = user_query.replace(
-                    " ", "_").replace("分析", "").strip()
-                if not safe_company_name:
-                    safe_company_name = "company"
-
-            # 清理股票代码（移除可能的前缀）
-            clean_stock_code = stock_code.replace("sh.", "").replace("sz.", "")
-            safe_file_prefix = f"report_{safe_company_name}_{clean_stock_code}"
-
-        filename = report_filename(safe_file_prefix, timestamp)
-
-        # 确保reports/md目录存在
-        reports_dir = report_directory(state)
-        os.makedirs(reports_dir, exist_ok=True)
-
-        report_path = os.path.join(reports_dir, filename)
-
-        # 将报告写入文件
-        with open(report_path, "w", encoding="utf-8") as f:
-            f.write(final_report)
+        report_path = _save_markdown_report(
+            state, final_report, kind="report",
+            company_name=company_name, stock_code=stock_code, user_query=user_query,
+        )
 
         logger.info(
             f"{SUCCESS_ICON} SummaryAgent: Report saved to {report_path}")
@@ -466,40 +457,10 @@ async def summary_agent(state: AgentState) -> Dict[str, Any]:
         current_data["final_report"] = error_report
 
         # 也将错误报告保存到文件
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-
-        # 处理公司名称和股票代码，确保文件名有意义
-        if stock_code == "Unknown Stock" or stock_code == "Extracted from analysis":
-            # 从用户查询中提取更有意义的名称
-            query_based_name = user_query.replace(
-                " ", "_").replace("分析", "").strip()
-            if not query_based_name:
-                query_based_name = "financial_analysis"
-            safe_file_prefix = f"error_report_{query_based_name}"
-        else:
-            # 正常情况下使用公司名称和股票代码
-            safe_company_name = company_name.replace(" ", "_").replace(".", "")
-            if safe_company_name == "Unknown_Company" or safe_company_name == "Extracted_from_analysis":
-                safe_company_name = user_query.replace(
-                    " ", "_").replace("分析", "").strip()
-                if not safe_company_name:
-                    safe_company_name = "company"
-
-            # 清理股票代码（移除可能的前缀）
-            clean_stock_code = stock_code.replace("sh.", "").replace("sz.", "")
-            safe_file_prefix = f"error_report_{safe_company_name}_{clean_stock_code}"
-
-        filename = report_filename(safe_file_prefix, timestamp)
-
-        # 确保reports/md目录存在
-        reports_dir = report_directory(state)
-        os.makedirs(reports_dir, exist_ok=True)
-
-        report_path = os.path.join(reports_dir, filename)
-
-        # 将错误报告写入文件
-        with open(report_path, "w", encoding="utf-8") as f:
-            f.write(error_report)
+        report_path = _save_markdown_report(
+            state, error_report, kind="error_report",
+            company_name=company_name, stock_code=stock_code, user_query=user_query,
+        )
 
         logger.info(
             f"{ERROR_ICON} SummaryAgent: Error report saved to {report_path}")
@@ -510,37 +471,3 @@ async def summary_agent(state: AgentState) -> Dict[str, Any]:
             agent_name, current_data, time.time() - agent_start_time, False, str(e))
 
         return {"data": current_data, "messages": messages}
-
-
-# 本地测试函数
-async def test_summary_agent():
-    """汇总 Agent的测试函数"""
-    from src.utils.state_definition import AgentState
-
-    # 用于测试的示例状态，包含模拟分析结果
-    test_state = AgentState(
-        messages=[],
-        data={
-            "query": "分析嘉友国际",
-            "stock_code": "603871",
-            "company_name": "嘉友国际",
-            "fundamental_analysis": "嘉友国际基本面分析：公司主营业务为跨境物流、供应链贸易以及供应链增值服务。财务状况良好，负债率较低，现金流充裕。近年来业绩稳步增长，毛利率保持在行业较高水平。",
-            "technical_analysis": "嘉友国际技术分析：短期内股价处于上升通道，突破了200日均线。RSI指标显示股票尚未达到超买区域。MACD指标呈现多头形态，成交量有所放大，支持价格继续上行。",
-            "value_analysis": "嘉友国际估值分析：当前市盈率为15倍，低于行业平均水平。市净率为1.8倍，处于合理区间。与同行业公司相比，嘉友国际的估值较为合理，具有一定的投资价值。",
-            "news_analysis": "嘉友国际新闻分析：近期公司发布了2023年业绩预告，预计净利润同比增长15-25%，超出市场预期。同时，公司宣布与多家国际物流巨头达成战略合作，市场反应积极。分析师普遍上调了目标价，市场情绪偏向乐观。"
-        },
-        metadata={}
-    )
-
-    # 运行 Agent并输出结果
-    result = await summary_agent(test_state)
-    print("Summary Report:")
-    print(result.get("data", {}).get("final_report", "No report generated"))
-    print(
-        f"Report saved to: {result.get('data', {}).get('report_path', 'Not saved')}")
-
-    return result
-
-if __name__ == "__main__":
-    import asyncio
-    asyncio.run(test_summary_agent())
