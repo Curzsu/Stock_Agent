@@ -1,9 +1,8 @@
 # 工具函数，包括Baostock登录上下文管理器和日志设置
-import baostock as bs
 import sys
 import logging
 import pandas as pd
-from typing import List, Optional, Callable, Any
+from typing import List, Optional, Callable
 from .data_source_interface import LoginError, DataSourceError, NoDataFoundError
 
 # --- 日志设置 ---

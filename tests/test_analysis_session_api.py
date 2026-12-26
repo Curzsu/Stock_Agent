@@ -599,6 +599,38 @@ class TestAnalysisSessionApi(unittest.TestCase):
         self.assertEqual(self.session.partial_results, {**expected, "final_report": "综合报告"})
         self.assertEqual(calls[0], calls[1])
 
+    def test_agent_completion_does_not_double_checkpoint(self):
+        checkpoints = []
+
+        async def record_checkpoint(session, report=None):
+            checkpoints.append((
+                dict(session.progress),
+                {key: detail["status"] for key, detail in session.agent_details.items()},
+            ))
+
+        async def ok_analyst(state):
+            return {"data": {
+                "fundamental_analysis": "ok",
+                "technical_analysis": "ok",
+                "value_analysis": "ok",
+                "news_analysis": "ok",
+            }}
+
+        with patch.object(server, "verify_stock_code_exists", return_value=(True, "贵州茅台")), \
+             patch.object(server, "checkpoint_analysis", side_effect=record_checkpoint), \
+             patch.object(server, "fundamental_agent", ok_analyst), \
+             patch.object(server, "technical_agent", ok_analyst), \
+             patch.object(server, "value_agent", ok_analyst), \
+             patch.object(server, "news_agent", ok_analyst), \
+             patch.object(server, "summary_agent", AsyncMock(return_value={"data": {"final_report": "综合报告"}})):
+            asyncio.run(server.run_analysis_workflow("session1", "600519"))
+
+        # 2 initial (start + fan-out) + 5 agent starts + 5 agent results = 12, never duplicated on completion.
+        self.assertEqual(len(checkpoints), 12)
+        completed_summary = [entry for entry in checkpoints if entry[0]["summary"] == "completed"]
+        self.assertEqual(len(completed_summary), 1)
+        self.assertEqual(self.session.status, "completed")
+
     def test_summary_failure_during_retry_is_not_completed(self):
         async def recovered_news(state):
             return {"data": {"news_analysis": "recovered news"}}

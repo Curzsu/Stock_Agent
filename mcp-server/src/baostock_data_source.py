@@ -1,7 +1,7 @@
 # 使用Baostock库实现FinancialDataSource接口的具体数据源
 import baostock as bs  # Baostock数据API库，用于获取A股市场数据
 import pandas as pd    # 数据处理和分析库，用于处理返回的数据框
-from typing import List, Optional, Dict  # 类型注解支持，增强代码可读性和类型检查
+from typing import List, Optional  # 类型注解支持，增强代码可读性和类型检查
 import logging         # 日志记录模块，用于跟踪程序执行和调试
 from .data_source_interface import FinancialDataSource, DataSourceError, NoDataFoundError, LoginError
 from .utils import (
@@ -646,9 +646,6 @@ class BaostockDataSource(FinancialDataSource):
             文章内容
         """
         try:
-            import requests
-            from bs4 import BeautifulSoup
-            
             headers = {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
             }

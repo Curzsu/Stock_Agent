@@ -42,7 +42,8 @@
 }
 .submit:hover:not(:disabled), .submit:focus-visible { color: #0a0a0a; background: var(--gold); }
 .submit:active { transform: scale(.96); }
-.submit:disabled, .hints button:disabled { cursor: wait; opacity: .6; }
+.submit:disabled { cursor: default; opacity: .6; }
+.hints button:disabled { cursor: wait; opacity: .6; }
 .hints { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .75rem; margin-top: 1.25rem; }
 .hints span { color: #737373; font-size: .875rem; letter-spacing: .05em; }
 .hints button {
@@ -87,7 +88,6 @@
 .choices button span:last-child { color: #205c49; font-size: .875rem; white-space: nowrap; }
 .choices button:hover span:last-child { text-decoration: underline; text-underline-offset: .25rem; }
 .choices button:disabled { opacity: .6; cursor: wait; }
-.submit:disabled { cursor: default; }
 @media (max-width: 430px) {
   .choices small { display: block; margin-left: 0; }
   .input { padding-inline: 1rem; font-size: 1rem; }

@@ -7,7 +7,6 @@ from datetime import datetime, timedelta
 
 from mcp.server.fastmcp import FastMCP
 from src.data_source_interface import FinancialDataSource, NoDataFoundError
-from src.formatting.markdown_formatter import format_df_to_markdown
 
 logger = logging.getLogger(__name__)
 

@@ -2,7 +2,6 @@
 财务报表相关工具，用于MCP服务器
 """
 import logging
-from typing import List, Optional
 
 from mcp.server.fastmcp import FastMCP
 from src.data_source_interface import FinancialDataSource

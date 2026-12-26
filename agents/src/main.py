@@ -25,6 +25,9 @@ import logging
 logging.getLogger("requests").setLevel(logging.ERROR)
 logging.getLogger("urllib3").setLevel(logging.ERROR)
 
+# 添加项目根目录到Python路径，确保模块导入正常工作
+sys.path.insert(0, os.path.abspath(os.path.dirname(os.path.dirname(__file__))))
+
 # 日志和状态管理相关导入
 from src.utils.logging_config import setup_logger, SUCCESS_ICON, ERROR_ICON, WAIT_ICON
 from src.utils.state_definition import AgentState
@@ -48,7 +51,6 @@ from src.utils.observability import flush_traces, invoke_workflow
 from dotenv import load_dotenv
 import argparse
 import asyncio
-import re
 from datetime import datetime
 
 # ============================================================================
@@ -57,9 +59,6 @@ from datetime import datetime
 
 # 设置日志记录器
 logger = setup_logger(__name__)
-
-# 添加项目根目录到Python路径，确保模块导入正常工作
-sys.path.insert(0, os.path.abspath(os.path.dirname(os.path.dirname(__file__))))
 
 # 加载环境变量（从.env文件）
 load_dotenv(override=True)
@@ -72,9 +71,6 @@ logger.info(
     f"  OPENAI_COMPATIBLE_BASE_URL: {os.getenv('OPENAI_COMPATIBLE_BASE_URL', 'Not Set')}")
 logger.info(
     f"  OPENAI_COMPATIBLE_API_KEY: {'*' * 20 if os.getenv('OPENAI_COMPATIBLE_API_KEY') else 'Not Set'}")
-
-# 重新设置日志记录器（确保正确配置）
-logger = setup_logger(__name__)
 
 
 async def main():
@@ -206,13 +202,7 @@ async def main():
         # 3. 自然语言处理和股票信息提取
         # ============================================================================
         
-        # 从查询中提取股票代码和公司名称
-        stock_code = None
-        company_name = None
-
         # 使用共享模块的 extract_stock_info（P2-3: 合并 main.py 与 server.py 两套实现）
-
-        # 执行提取
         company_name, stock_code = extract_stock_info(user_query)
 
         # 记录提取结果

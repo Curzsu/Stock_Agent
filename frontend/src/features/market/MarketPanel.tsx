@@ -1,6 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { ToggleButton } from '../../shared/ui/ToggleButton';
 import { useScrollReveal } from '../../shared/ui/useScrollReveal';
 import { aggregateIndex, AVERAGE_PERIODS, indexChange, indexSeries, stockSeries, type AveragePeriod, type Candle, type MarketPeriod } from './marketData';
 import { indexMarketQuery, stockMarketQuery } from './marketQueries';
@@ -30,9 +29,9 @@ function PeriodPicker({ value, onChange, disabled }: {
   return (
     <div className={styles.controls} role="group" aria-label="K 线周期">
       {periods.map(([period, label]) => (
-          <ToggleButton key={period} pressed={period === value} onClick={() => onChange(period)} disabled={disabled} data-chart-control>
+          <button key={period} type="button" aria-pressed={period === value} onClick={() => onChange(period)} disabled={disabled} data-chart-control>
           {label}
-        </ToggleButton>
+        </button>
       ))}
     </div>
   );
@@ -142,9 +141,10 @@ function IndexMarket({ reveal }: { reveal: boolean }) {
         <div className={styles.controls} role="group" aria-label="均线显示设置">
           <span>均线</span>
           {AVERAGE_PERIODS.map((window) => (
-            <ToggleButton
+            <button
               key={window}
-              pressed={visibleAverages.includes(window)}
+              type="button"
+              aria-pressed={visibleAverages.includes(window)}
               onClick={() => setVisibleAverages((visible) => visible.includes(window)
                 ? visible.filter((item) => item !== window) : [...visible, window])}
               data-average={window}
@@ -152,7 +152,7 @@ function IndexMarket({ reveal }: { reveal: boolean }) {
               data-chart-control
             >
               MA{window}
-            </ToggleButton>
+            </button>
           ))}
         </div>
       </div>

@@ -4,7 +4,7 @@ import type { components } from '../../shared/api/schema';
 import type { Agent } from '../analysis/progress';
 import { privateJson, taskKey, type SessionScope } from '../session/SessionContext';
 
-export type ReportResult = components['schemas']['AnalysisReport'];
+type ReportResult = components['schemas']['AnalysisReport'];
 
 export const reportKey = (userId: string, id: string) => [...taskKey(userId, id), 'result'] as const;
 export const pdfKey = (userId: string, id: string) => [...taskKey(userId, id), 'pdf'] as const;

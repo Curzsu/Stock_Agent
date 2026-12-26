@@ -4,7 +4,10 @@ export const AGENTS = ['fundamental', 'technical', 'value', 'news', 'summary'] a
 export type Agent = typeof AGENTS[number];
 type StatusResponse = components['schemas']['AnalysisStatusResponse'];
 export type AgentStatus = components['schemas']['AgentDetail']['status'];
-export type AgentDetail = Partial<components['schemas']['AgentDetail']>;
+type AgentDetail = Partial<components['schemas']['AgentDetail']>;
+export const TASK_STATUS_LABELS: Record<StatusResponse['status'], string> = {
+  pending: '等待中', running: '分析中', completed: '已完成', degraded: '部分完成', error: '出错', interrupted: '已中断',
+};
 export type ResearchStep = { agent: Agent } & ReturnType<typeof agentDetails>;
 export type AnalysisSnapshot = Partial<Omit<StatusResponse, 'progress' | 'agent_details'>> & {
   progress?: Partial<Record<Agent, AgentStatus>>;

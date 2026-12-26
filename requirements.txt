@@ -1,7 +1,6 @@
 # Web Server
 fastapi==0.135.1
 uvicorn[standard]>=0.22.0
-python-multipart>=0.0.6
 pydantic==2.12.5
 psycopg[binary]>=3.2,<4
 psycopg-pool>=3.2,<4
@@ -10,7 +9,6 @@ cryptography>=46,<52
 
 # LangChain and LangGraph
 langgraph>=1.1.0
-langchain>=1.2.0
 langchain-core>=1.2.0
 langchain-openai>=1.1.11,<2.0
 langchain-mcp-adapters>=0.1.9

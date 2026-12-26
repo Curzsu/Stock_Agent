@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
-import { getJson, readJson, requestJson } from '../../shared/api/getJson';
+import { getJson, requestJson } from '../../shared/api/getJson';
 import type { components } from '../../shared/api/schema';
+import { TASK_STATUS_LABELS } from '../analysis/progress';
 import { SESSION_CHANNEL } from '../session/SessionContext';
 import styles from './OpsPage.module.css';
 
@@ -18,9 +19,6 @@ const profileIds: ProfileId[] = ['A', 'B', 'C', 'D', 'E'];
 const profileKey = ['ops', 'profiles'];
 const usersKey = ['ops', 'users'];
 const tasksKey = ['ops', 'tasks'];
-const labels = {
-  pending: '等待中', running: '分析中', completed: '已完成', degraded: '部分完成', error: '出错', interrupted: '已中断',
-};
 
 function useAction() {
   const [pending, setPending] = useState(false);
@@ -225,8 +223,7 @@ function TrialAccounts() {
   function disable(user: OperatorUser) {
     if (!window.confirm(`停用 ${user.username} 并撤销该账号的全部会话？`)) return;
     void action.run(async () => {
-      const response = await fetch(`/api/ops/users/${user.user_id}`, { method: 'DELETE' });
-      if (!response.ok) await readJson(response);
+      await requestJson(`/api/ops/users/${user.user_id}`, { method: 'DELETE' });
       if (typeof BroadcastChannel !== 'undefined') {
         const channel = new BroadcastChannel(SESSION_CHANNEL);
         channel.postMessage({ disabledUserId: user.user_id });
@@ -296,7 +293,7 @@ function Tasks() {
             <div>
               <strong>{task.company_name || task.analysis_id}</strong>
               <small>{task.username} · {task.analysis_date.slice(0, 10) || '—'}
-                {task.api_profile && ` · 配置 ${task.api_profile}`} · {task.cleanup_pending ? '文件待清理' : labels[task.status]}</small>
+                {task.api_profile && ` · 配置 ${task.api_profile}`} · {task.cleanup_pending ? '文件待清理' : TASK_STATUS_LABELS[task.status]}</small>
             </div>
             <button type="button" disabled={action.pending || ['running', 'pending'].includes(task.status)}
               onClick={() => remove(task)}>{task.cleanup_pending ? '重试清理' : '删除'}</button>

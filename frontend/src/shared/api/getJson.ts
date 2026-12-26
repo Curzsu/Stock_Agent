@@ -12,6 +12,7 @@ export async function readJson<T = unknown>(response: Response): Promise<T> {
     const message = typeof detail === 'string' ? detail : Array.isArray(detail) ? detail[0]?.msg : detail?.message;
     throw new HttpError(response.status, typeof message === 'string' ? message : `请求失败（HTTP ${response.status}）`);
   }
+  if (response.status === 204) return undefined as T;
   return response.json();
 }
 

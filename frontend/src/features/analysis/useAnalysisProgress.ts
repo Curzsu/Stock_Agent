@@ -4,7 +4,7 @@ import { usePrivateSession } from '../session/SessionContext';
 import { analysisPartialQuery } from './partialQuery';
 import { POLL_LIMIT_MS, startStatusPolling, type PollCommand, type PollEvent } from './polling';
 import { isTerminalStatus, type AnalysisSnapshot } from './progress';
-import { analysisStatusKey, getAnalysisStatus } from './statusQuery';
+import { analysisStatusKey } from './statusQuery';
 
 function notifyCompletion(id: string, snapshot: AnalysisSnapshot) {
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
@@ -27,9 +27,8 @@ export function useAnalysisProgress(id: string, submitted = false) {
   const scope = usePrivateSession();
   const { user_id: userId, csrf_token: sessionToken } = scope.session;
   const client = useQueryClient();
-  const { data: snapshot } = useQuery({
+  const { data: snapshot } = useQuery<AnalysisSnapshot>({
     queryKey: analysisStatusKey(userId, id),
-    queryFn: ({ signal }) => getAnalysisStatus(id, AbortSignal.any([signal, scope.signal]), sessionToken),
     enabled: false,
   });
   const partial = useQuery(analysisPartialQuery(scope, id, snapshot));

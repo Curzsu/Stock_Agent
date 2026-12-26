@@ -4,15 +4,12 @@ import { Link } from 'react-router';
 import { HttpError } from '../../shared/api/getJson';
 import type { components } from '../../shared/api/schema';
 import { useScrollReveal } from '../../shared/ui/useScrollReveal';
+import { TASK_STATUS_LABELS } from '../analysis/progress';
 import { historyKey, privateJson, taskKey, usePrivateSession } from '../session/SessionContext';
 import styles from './HistoryPanel.module.css';
 
 type HistoryItem = components['schemas']['HistoryItem'];
 type HistoryPage = components['schemas']['AnalysisHistory'];
-
-const labels = {
-  pending: '等待中', running: '分析中', completed: '已完成', degraded: '部分完成', error: '出错', interrupted: '已中断',
-};
 
 function HistoryCard({ item, delay, onDelete }: { item: HistoryItem; delay?: number; onDelete: () => void }) {
   const report = item.status === 'completed' || item.status === 'degraded';
@@ -26,7 +23,7 @@ function HistoryCard({ item, delay, onDelete }: { item: HistoryItem; delay?: num
             <h3>{name}</h3>
             <span className={styles.code}>{item.stock_code || '—'}{item.api_profile && ` · 配置 ${item.api_profile}`}</span>
           </div>
-          <span className={styles.status}>{item.status ? labels[item.status] : '待查询'}</span>
+          <span className={styles.status}>{item.status ? TASK_STATUS_LABELS[item.status] : '待查询'}</span>
         </div>
         <p className={styles.date}>{item.analysis_date?.slice(0, 10) || '—'}</p>
       </Link>
