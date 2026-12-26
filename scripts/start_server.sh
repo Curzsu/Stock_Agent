@@ -36,17 +36,6 @@ if [ ! -f "agents/.env" ]; then
     fi
 fi
 
-# Check uv availability (required for MCP server)
-if ! command -v uv &> /dev/null; then
-    echo "[WARNING] uv not found. MCP server requires uv to start."
-    echo "Installing uv..."
-    pip install uv -q
-    if [ $? -ne 0 ]; then
-        echo "[ERROR] Failed to install uv. Please install manually: pip install uv"
-        exit 1
-    fi
-fi
-
 # Check if virtual environment exists
 if [ ! -d "venv" ]; then
     echo "Creating virtual environment..."

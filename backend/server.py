@@ -273,10 +273,6 @@ def mark_agent_status(session, agent_key: str, status: str) -> None:
         session.current_task = AGENT_TASK_LABELS[agent_key]
     elif status == "retrying":
         session.current_task = f"正在自动重试：{AGENT_TASK_LABELS[agent_key].removeprefix('正在')}"
-    elif status == "completed" and detail["status"] != "failed":
-        detail["status"] = "completed"
-        detail["completed_at"] = detail["completed_at"] or now
-        session.progress[agent_key] = "completed"
 
 
 def record_agent_result(session, agent_key: str, result: dict, completed_at=None) -> None:
@@ -476,7 +472,6 @@ class AnalyzeRequest(BaseModel):
         if v.isdigit() and (len(v) < 5 or len(v) > 6):
             raise ValueError('股票代码应为5-6位数字，如 600519')
         # 纯特殊符号
-        import re
         if re.match(r'^[^a-zA-Z0-9\u4e00-\u9fa5]+$', v):
             raise ValueError('请输入有效的公司名称或股票代码')
         return v
@@ -968,6 +963,8 @@ async def run_analysis_workflow(analysis_id: str, query: str):
 
         # Build workflow（共享工厂，与 main.py 共用同一拓扑）
         async def _progress_cb(agent_key, status):
+            if status in {"completed", "failed"}:
+                return
             mark_agent_status(session, agent_key, status)
             await checkpoint_analysis(session)
 

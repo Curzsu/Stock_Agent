@@ -3,7 +3,6 @@ Markdown formatting utilities for A-Share MCP Server.
 """
 import pandas as pd
 import logging
-from datetime import datetime, timedelta
 
 logger = logging.getLogger(__name__)
 

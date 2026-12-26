@@ -4,7 +4,6 @@
 """
 
 import logging
-from typing import List, Dict
 from mcp.server.fastmcp import FastMCP
 from ..data_source_interface import FinancialDataSource
 

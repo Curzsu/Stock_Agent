@@ -388,17 +388,3 @@ def safe_query(query_fn, *args, **kwargs):
             except Exception:
                 _discard_connection()
                 raise
-
-
-def shutdown():
-    """Compatibility cleanup; successful queries already close their sessions."""
-    deadline = time.monotonic() + BAOSTOCK_SOCKET_TIMEOUT
-    with _query_guard(deadline):
-        if _logged_in:
-            try:
-                _set_connection_timeout(_remaining_timeout(deadline))
-                bs.logout()
-            except Exception:
-                pass
-            finally:
-                _discard_connection()

@@ -11,5 +11,4 @@ from finex_data.baostock_runtime import (  # noqa: E402,F401
     BaostockDataError,
     ensure_logged_in,
     safe_query,
-    shutdown,
 )

@@ -6,7 +6,6 @@
 #let finex-cream = rgb("#FFF8EF")
 #let finex-peach = rgb("#F7D9C4")
 #let finex-clay = rgb("#B85F48")
-#let finex-sage = rgb("#C9D9BC")
 #let finex-sage-dark = rgb("#53785C")
 #let finex-lilac = rgb("#DCD2E9")
 #let finex-honey = rgb("#F1CE78")

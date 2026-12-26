@@ -50,19 +50,6 @@ if not exist "agents\.env" (
     )
 )
 
-:: Check uv availability (required for MCP server)
-where uv >nul 2>&1
-if errorlevel 1 (
-    echo [WARNING] uv not found. MCP server requires uv to start.
-    echo Installing uv...
-    pip install uv -q
-    if errorlevel 1 (
-        echo [ERROR] Failed to install uv. Please install manually: pip install uv
-        pause
-        exit /b 1
-    )
-)
-
 :: Check if virtual environment exists
 if not exist "venv" (
     echo Creating virtual environment...

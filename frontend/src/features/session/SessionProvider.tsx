@@ -1,8 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { HttpError, readJson, requestJson } from '../../shared/api/getJson';
+import { HttpError, requestJson } from '../../shared/api/getJson';
 import {
-  fetchPrivate, privateJson, SESSION_CHANNEL, SessionContext, userKey,
+  privateJson, SESSION_CHANNEL, SessionContext, userKey,
   type Credentials, type PasswordChange, type Session, type SessionScope, type UsernameChange,
 } from './SessionContext';
 
@@ -209,11 +209,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const active = current.current?.scope;
     if (!active) throw new Error('请重新登录。');
     try {
-      const response = await fetchPrivate(active, '/api/session/password', {
+      await privateJson(active, '/api/session/password', {
         method: 'PUT', signal: AbortSignal.timeout(15000),
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(credentials),
       });
-      if (!response.ok) await readJson(response);
     } catch (failure) {
       if (!(failure instanceof HttpError) && !active.signal.aborted) {
         broadcast();

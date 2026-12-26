@@ -4,7 +4,6 @@ MCP工具的基础工具模块
 """
 import logging
 from typing import Callable, Optional
-import pandas as pd
 
 from src.formatting.markdown_formatter import format_df_to_markdown
 from src.data_source_interface import NoDataFoundError, LoginError, DataSourceError
