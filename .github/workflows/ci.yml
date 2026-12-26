@@ -26,11 +26,6 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Test legacy workbench
-        run: |
-          node --check frontend/workbench.js
-          node --test tests/frontend/test_workbench.cjs tests/frontend/test_workbench_chart.cjs
-
       - name: Install locked frontend dependencies
         run: npm ci --prefix frontend
 

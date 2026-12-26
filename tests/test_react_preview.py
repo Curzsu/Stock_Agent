@@ -72,12 +72,16 @@ class ReactPreviewTest(unittest.TestCase):
         self.assertEqual(self.client.get("/").status_code, 404)
         self.assertEqual(self.client.get("/api/health").json()["status"], "healthy")
 
-    def test_legacy_static_urls_work_and_source_files_are_private(self):
-        for path in ("/static/workbench.js", "/static/workbench.css", "/static/assets/fonts/FINEXRound-Regular.woff"):
+    def test_legacy_static_urls_and_source_files_are_not_served(self):
+        for path in (
+            "/static/workbench.js",
+            "/static/workbench.css",
+            "/static/index.html",
+            "/static/src/index.html",
+            "/static/package.json",
+        ):
             with self.subTest(path=path):
-                self.assertEqual(self.client.get(path).status_code, 200)
-        self.assertEqual(self.client.get("/static/src/index.html").status_code, 404)
-        self.assertEqual(self.client.get("/static/package.json").status_code, 404)
+                self.assertEqual(self.client.get(path).status_code, 404)
 
     def test_preview_is_restricted_to_local_requests(self):
         self.build_preview()

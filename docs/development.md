@@ -215,8 +215,6 @@ CI 使用 Python 3.10、Node.js 22 和 uv 0.8.12，在 PR 及 `v2.0` 推送后�
 ```bash
 python -m pip install -r requirements-test.txt
 python scripts/run_ci_tests.py app
-node --check frontend/workbench.js
-node --test tests/frontend/test_workbench.cjs tests/frontend/test_workbench_chart.cjs
 npm ci --prefix frontend
 npm run check --prefix frontend
 npm exec --prefix frontend -- playwright install chromium

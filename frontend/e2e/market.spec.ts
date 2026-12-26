@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 function candles(count: number) {
@@ -420,25 +418,9 @@ async function computed(locator: Locator, properties: string[]) {
 }
 
 for (const width of [1280, 390]) {
-  test(`keeps legacy home market surfaces at ${width}px`, async ({ context, page }) => {
-    const legacy = await context.newPage();
-    await Promise.all([page, legacy].map(async (tab) => {
-      await tab.setViewportSize({ width, height: 900 });
-      await tab.emulateMedia({ reducedMotion: 'reduce' });
-    }));
-    const legacyHtml = readFileSync(resolve(__dirname, '../index.html'), 'utf8')
-      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-      .replace(/<link\b[^>]*href="https:[^"]+"[^>]*>/gi, '');
-    await legacy.route('**/legacy-visual-baseline', (route) => route.fulfill({ contentType: 'text/html', body: legacyHtml }));
-    await legacy.route('**/static/workbench.css', (route) => route.fulfill({
-      contentType: 'text/css',
-      body: readFileSync(resolve(__dirname, '../workbench.css'), 'utf8'),
-    }));
-    await legacy.route('**/static/assets/fonts/FINEXRound-Regular.woff', (route) => route.fulfill({
-      contentType: 'font/woff',
-      path: resolve(__dirname, '../assets/fonts/FINEXRound-Regular.woff'),
-    }));
-    await legacy.goto('/legacy-visual-baseline');
+  test(`keeps home market surfaces and layout at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await mockMarket(page);
     await page.goto('/react-preview/');
     const index = page.getByRole('region', { name: '上证指数行情' });
@@ -449,22 +431,66 @@ for (const width of [1280, 390]) {
     const surface = ['background-color', 'background-image', 'border-top-width', 'border-top-left-radius', 'box-shadow'];
     const controls = ['background-color', 'border-top-color', 'border-top-width', 'border-top-left-radius', 'font-size'];
     const search = page.getByRole('textbox', { name: '股票代码或公司名称' });
-    expect(await computed(search.locator('..'), surface)).toEqual(await computed(legacy.locator('.search-wrapper'), surface));
-    expect(await computed(search.locator('..'), ['width'])).toEqual(await computed(legacy.locator('.search-wrapper'), ['width']));
+    expect(await computed(search.locator('..'), surface)).toEqual({
+      'background-color': 'rgba(255, 255, 255, 0.6)',
+      'background-image': 'none',
+      'border-top-width': '0px',
+      'border-top-left-radius': '18px',
+      'box-shadow': 'rgba(0, 0, 0, 0.08) 0px 8px 32px 0px, rgba(255, 255, 255, 0.5) 0px 1px 0px 0px inset',
+    });
+    expect(await computed(search.locator('..'), ['width'])).toEqual({
+      width: width === 1280 ? '680px' : '326px',
+    });
     const history = page.getByRole('region', { name: '历史报告' });
     expect((await index.boundingBox())!.y).toBeLessThan((await history.boundingBox())!.y);
-    expect(await computed(page.getByRole('button', { name: '开始分析' }), controls))
-      .toEqual(await computed(legacy.locator('#analyzeBtn'), controls));
-    expect(await computed(index, surface)).toEqual(await computed(legacy.locator('#marketSection'), surface));
-    expect(await computed(chart.locator('..'), surface)).toEqual(await computed(legacy.locator('.market-card'), surface));
-    expect(await computed(chart, ['height'])).toEqual(await computed(legacy.locator('#marketChart'), ['height']));
-    expect(await computed(index.getByRole('button', { name: '日线' }), controls))
-      .toEqual(await computed(legacy.locator('[data-market-period][data-period="day"]'), controls));
+    expect(await computed(page.getByRole('button', { name: '开始分析' }), controls)).toEqual({
+      'background-color': 'rgb(10, 10, 10)',
+      'border-top-color': 'rgb(250, 250, 250)',
+      'border-top-width': '0px',
+      'border-top-left-radius': '13px',
+      'font-size': '13.3333px',
+    });
+    expect(await computed(index, surface)).toEqual({
+      'background-color': 'rgb(248, 246, 241)',
+      'background-image': 'none',
+      'border-top-width': '0px',
+      'border-top-left-radius': '0px',
+      'box-shadow': 'none',
+    });
+    expect(await computed(chart.locator('..'), surface)).toEqual({
+      'background-color': 'rgba(255, 255, 255, 0.7)',
+      'background-image': 'none',
+      'border-top-width': '0px',
+      'border-top-left-radius': '32px',
+      'box-shadow': 'rgba(0, 0, 0, 0.06) 0px 20px 60px 0px',
+    });
+    expect(await computed(chart, ['height'])).toEqual({
+      height: width === 1280 ? '400px' : '300px',
+    });
+    expect(await computed(index.getByRole('button', { name: '日线' }), controls)).toEqual({
+      'background-color': 'rgb(128, 98, 39)',
+      'border-top-color': 'rgb(128, 98, 39)',
+      'border-top-width': '1px',
+      'border-top-left-radius': '999px',
+      'font-size': '14px',
+    });
     const footer = page.getByRole('region', { name: '开始你的智能投资分析' });
-    expect(await computed(footer, [...surface, 'padding-top', 'padding-left']))
-      .toEqual(await computed(legacy.locator('#ctaSection'), [...surface, 'padding-top', 'padding-left']));
-    expect(await computed(footer.getByRole('link', { name: '开始分析' }), controls))
-      .toEqual(await computed(legacy.locator('#ctaAnalyzeBtn'), controls));
+    expect(await computed(footer, [...surface, 'padding-top', 'padding-left'])).toEqual({
+      'background-color': 'rgb(15, 15, 15)',
+      'background-image': 'none',
+      'border-top-width': '0px',
+      'border-top-left-radius': '0px',
+      'box-shadow': 'none',
+      'padding-top': '96px',
+      'padding-left': width === 1280 ? '64px' : '19.5px',
+    });
+    expect(await computed(footer.getByRole('link', { name: '开始分析' }), controls)).toEqual({
+      'background-color': 'rgb(201, 162, 39)',
+      'border-top-color': 'rgb(10, 10, 10)',
+      'border-top-width': '0px',
+      'border-top-left-radius': '8px',
+      'font-size': '16px',
+    });
   });
 
   test(`aligns the analysts, synthesis and stock chart at ${width}px`, async ({ page }) => {

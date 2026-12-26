@@ -1,11 +1,8 @@
-import { createRequire } from 'node:module';
 import { expect, it } from 'vitest';
 import { AGENTS, agentSummary, derivePhase, type AnalysisSnapshot } from './progress';
 
-const legacy = createRequire(import.meta.url)('../../../workbench.js');
-
-it('keeps the workbench order and phase decisions consistent with the current page', () => {
-  expect(AGENTS).toEqual(legacy.AGENTS);
+it('keeps the workbench order and phase decisions consistent', () => {
+  expect(AGENTS).toEqual(['fundamental', 'technical', 'value', 'news', 'summary']);
   const scenarios: AnalysisSnapshot[] = [
     {},
     { status: 'running' },
@@ -19,22 +16,20 @@ it('keeps the workbench order and phase decisions consistent with the current pa
   expect(scenarios.map(derivePhase)).toEqual([
     'starting', 'running', 'partial', 'summarizing', 'completed', 'degraded', 'running', 'error',
   ]);
-  for (const scenario of scenarios) {
-    expect(derivePhase(scenario)).toBe(legacy.derivePhase(scenario));
-  }
 });
 
 it('preserves the preview and error text, and describes the current work when both are absent', () => {
+  const runningText = {
+    fundamental: '正在核对财务质量、盈利能力与经营韧性。',
+    technical: '正在核对价格趋势、成交动能与关键压力区。',
+    value: '正在计算历史估值分位，并与行业水平进行比较。',
+    news: '正在检索公开信息、重要事件与潜在风险信号。',
+    summary: '正在整理分析结果，撰写报告。',
+  };
   for (const agent of AGENTS) {
-    expect(agentSummary(agent, { status: 'running' })).toBe(agent === 'summary'
-      ? '正在整理分析结果，撰写报告。'
-      : legacy.agentSummaryForStatus(agent, { status: 'running' }));
-    for (const detail of [
-      { status: 'failed', error: '数据不可用' },
-      { status: 'failed', summary: '已有摘要', error: '数据不可用' },
-    ] as const) {
-      expect(agentSummary(agent, detail)).toBe(legacy.agentSummaryForStatus(agent, detail));
-    }
+    expect(agentSummary(agent, { status: 'running' })).toBe(runningText[agent]);
+    expect(agentSummary(agent, { status: 'failed', error: '数据不可用' })).toBe('数据不可用');
+    expect(agentSummary(agent, { status: 'failed', summary: '已有摘要', error: '数据不可用' })).toBe('已有摘要');
   }
 });
 

@@ -33,7 +33,6 @@ import asyncio
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
@@ -1737,16 +1736,6 @@ async def serve_react_preview_asset(request: Request, asset_name: str):
         raise HTTPException(status_code=404, detail="React preview asset not found")
     return FileResponse(asset, headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
-
-class LegacyStaticFiles(StaticFiles):
-    async def get_response(self, path, scope):
-        if path not in {"index.html", "workbench.css", "workbench.js"} and Path(path).parts[:1] != ("assets",):
-            raise HTTPException(status_code=404, detail="Not Found")
-        return await super().get_response(path, scope)
-
-
-if frontend_dir.exists():
-    app.mount("/static", LegacyStaticFiles(directory=frontend_dir), name="static")
 
 # ============================================================================
 # Main Entry Point
