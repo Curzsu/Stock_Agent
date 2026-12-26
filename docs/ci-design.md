@@ -35,7 +35,7 @@
 - **应用侧**：根 tests 下的现有离线回归，包括 Agent 失败处理、会话/API 配置、Baostock 并发、行情转换、股票提取、PDF 路径、工作流、MCP 客户端和懒加载测试。`test_end_to_end.py` 已 mock 模型/MCP/PDF，属于这一组。
 - **MCP 侧**：`mcp-server/tests/test_date_utils.py`、`mcp-server/tests/test_crawl_news_no_model.py`、`tests/test_mcp_data_fallbacks.py`，使用 MCP 环境执行。
 - **运行时检查**：依赖安装完成后执行已有 `tests/test_mcp_runtime.py`，确保其 uv 子进程使用相同、已同步的 MCP 环境，不重新解析或下载依赖。
-- **排除诊断脚本**：`tests/test_mcp_direct.py`、`tests/test_langchain_mcp.py`、`mcp-server/test_baostock.py`、`agents/test_extraction.py` 不纳入自动测试发现；这些脚本存在路径、联网或失败只打印的问题，本次不改造它们，也不配置人工运行入口。
+- **排除诊断脚本**：`tests/test_mcp_direct.py`、`tests/test_langchain_mcp.py` 不纳入自动测试发现；这些脚本存在路径、联网或失败只打印的问题，本次不改造它们，也不配置人工运行入口。
 
 根 tests 按文件自动发现，显式排除/路由上述特殊文件；MCP tests 同样自动发现。新增普通测试文件无需修改白名单。每个待测文件必须实际收集到测试，收集为零不能算通过。
 
