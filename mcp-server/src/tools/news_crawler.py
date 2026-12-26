@@ -4,13 +4,12 @@
 """
 
 import logging
-from typing import List, Dict
 from mcp.server.fastmcp import FastMCP
-from ..data_source_interface import FinancialDataSource
+from ..baostock_data_source import BaostockDataSource
 
 logger = logging.getLogger(__name__)
 
-def register_news_crawler_tools(app: FastMCP, data_source: FinancialDataSource):
+def register_news_crawler_tools(app: FastMCP, data_source: BaostockDataSource):
     """
     注册新闻爬虫工具
     

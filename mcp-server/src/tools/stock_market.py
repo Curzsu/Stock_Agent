@@ -2,66 +2,17 @@
 股票市场数据工具，用于MCP服务器
 """
 import logging
-from typing import List, Optional, Callable, Any
+from typing import List, Optional
 
 from mcp.server.fastmcp import FastMCP
-from src.data_source_interface import FinancialDataSource, NoDataFoundError, LoginError, DataSourceError
-from src.formatting.markdown_formatter import format_df_to_markdown
+from src.baostock_data_source import BaostockDataSource
+from src.tools.base import safe_data_source_call, validate_year
 
 logger = logging.getLogger(__name__)
 
 
-def safe_data_fetch(
-    func_name: str,
-    data_source_func: Callable,
-    *args,
-    **kwargs
-) -> str:
-    """
-    安全的数据获取函数，统一处理所有异常和错误情况
-    
-    参数:
-        func_name: 函数名称，用于日志记录
-        data_source_func: 数据源函数
-        *args: 传递给数据源函数的参数
-        **kwargs: 传递给数据源函数的关键字参数
-        
-    返回:
-        Markdown格式的数据表格或错误消息
-    """
-    try:
-        # 调用数据源函数
-        df = data_source_func(*args, **kwargs)
-        
-        # 格式化结果
-        logger.info(f"Successfully retrieved data for {func_name}, formatting to Markdown.")
-        return format_df_to_markdown(df)
-        
-    except NoDataFoundError as e:
-        logger.warning(f"NoDataFoundError for {func_name}: {e}")
-        return f"Error: {e}"
-    except LoginError as e:
-        logger.error(f"LoginError for {func_name}: {e}")
-        return f"Error: Could not connect to data source. {e}"
-    except DataSourceError as e:
-        logger.error(f"DataSourceError for {func_name}: {e}")
-        return f"Error: An error occurred while fetching data. {e}"
-    except ValueError as e:
-        logger.warning(f"ValueError processing request for {func_name}: {e}")
-        return f"Error: Invalid input parameter. {e}"
-    except Exception as e:
-        logger.exception(f"Unexpected Exception processing {func_name}: {e}")
-        return f"Error: An unexpected error occurred: {e}"
-
-
-def register_stock_market_tools(app: FastMCP, active_data_source: FinancialDataSource):
-    """
-    向MCP应用注册股票市场数据工具
-
-    参数:
-        app: FastMCP应用实例
-        active_data_source: 活跃的金融数据源
-    """
+def register_stock_market_tools(app: FastMCP, active_data_source: BaostockDataSource):
+    """向MCP应用注册股票市场数据工具。"""
 
     @app.tool()
     def get_historical_k_data(
@@ -104,8 +55,7 @@ def register_stock_market_tools(app: FastMCP, active_data_source: FinancialDataS
         """
         logger.info(
             f"Tool 'get_historical_k_data' called for {code} ({start_date}-{end_date}, freq={frequency}, adj={adjust_flag}, fields={fields})")
-        
-        # 验证频率和调整标志
+
         valid_freqs = ['d', 'w', 'm', '5', '15', '30', '60']
         valid_adjusts = ['1', '2', '3']
         if frequency not in valid_freqs:
@@ -115,10 +65,10 @@ def register_stock_market_tools(app: FastMCP, active_data_source: FinancialDataS
             logger.warning(f"Invalid adjust_flag requested: {adjust_flag}")
             return f"Error: Invalid adjust_flag '{adjust_flag}'. Valid options are: {valid_adjusts}"
 
-        # 使用通用函数处理数据获取
-        return safe_data_fetch(
+        return safe_data_source_call(
             "get_historical_k_data",
             active_data_source.get_historical_k_data,
+            "K线",
             code=code,
             start_date=start_date,
             end_date=end_date,
@@ -141,13 +91,11 @@ def register_stock_market_tools(app: FastMCP, active_data_source: FinancialDataS
         返回:
             包含基本股票信息表的Markdown格式字符串，或错误消息
         """
-        logger.info(
-            f"Tool 'get_stock_basic_info' called for {code} (fields={fields})")
-        
-        # 使用通用函数处理数据获取
-        return safe_data_fetch(
+        logger.info(f"Tool 'get_stock_basic_info' called for {code} (fields={fields})")
+        return safe_data_source_call(
             "get_stock_basic_info",
             active_data_source.get_stock_basic_info,
+            "股票基本信息",
             code=code,
             fields=fields,
         )
@@ -170,19 +118,18 @@ def register_stock_market_tools(app: FastMCP, active_data_source: FinancialDataS
         """
         logger.info(
             f"Tool 'get_dividend_data' called for {code}, year={year}, year_type={year_type}")
-        
-        # 基本验证
+
         if year_type not in ['report', 'operate']:
             logger.warning(f"Invalid year_type requested: {year_type}")
             return f"Error: Invalid year_type '{year_type}'. Valid options are: 'report', 'operate'"
-        if not year.isdigit() or len(year) != 4:
-            logger.warning(f"Invalid year format requested: {year}")
-            return f"Error: Invalid year '{year}'. Please provide a 4-digit year."
+        year_error = validate_year(year)
+        if year_error:
+            return year_error
 
-        # 使用通用函数处理数据获取
-        return safe_data_fetch(
+        return safe_data_source_call(
             "get_dividend_data",
             active_data_source.get_dividend_data,
+            "分红",
             code=code,
             year=year,
             year_type=year_type,
@@ -204,11 +151,10 @@ def register_stock_market_tools(app: FastMCP, active_data_source: FinancialDataS
         """
         logger.info(
             f"Tool 'get_adjust_factor_data' called for {code} ({start_date} to {end_date})")
-        
-        # 使用通用函数处理数据获取
-        return safe_data_fetch(
+        return safe_data_source_call(
             "get_adjust_factor_data",
             active_data_source.get_adjust_factor_data,
+            "复权因子",
             code=code,
             start_date=start_date,
             end_date=end_date,

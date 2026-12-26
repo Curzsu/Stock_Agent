@@ -4,8 +4,6 @@ from datetime import datetime
 
 from src.threaded_mcp import ThreadedFastMCP as FastMCP
 
-# Import the interface and the concrete implementation
-from src.data_source_interface import FinancialDataSource
 from src.baostock_data_source import BaostockDataSource
 from src.utils import setup_logging
 
@@ -26,8 +24,7 @@ setup_logging(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 # --- Dependency Injection ---
-# Instantiate the data source - easy to swap later if needed
-active_data_source: FinancialDataSource = BaostockDataSource()
+active_data_source = BaostockDataSource()
 
 # --- Get current date for system prompt ---
 current_date = datetime.now().strftime("%Y-%m-%d")
@@ -45,8 +42,6 @@ app = FastMCP(
 5. 新增新闻爬虫功能，可以搜索公司、行业相关新闻，辅助投资决策
 6. **获取股价数据时，默认使用不复权价格（adjust_flag="3"），这是真实的交易价格。请勿随意更改adjust_flag参数，否则会导致股价与实际不符。**
 """,
-    # Specify dependencies for installation if needed (e.g., when using `mcp install`)
-    # dependencies=["baostock", "pandas"]
 )
 
 # --- 注册各模块的工具 ---

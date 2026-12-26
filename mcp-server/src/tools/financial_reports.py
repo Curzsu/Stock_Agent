@@ -2,60 +2,15 @@
 财务报表相关工具，用于MCP服务器
 """
 import logging
-from typing import List, Optional
 
 from mcp.server.fastmcp import FastMCP
-from src.data_source_interface import FinancialDataSource
-from src.tools.base import call_financial_data_tool
+from src.baostock_data_source import BaostockDataSource
+from src.tools.base import call_financial_data_tool, safe_data_source_call
 
 logger = logging.getLogger(__name__)
 
 
-def safe_financial_report_fetch(
-    func_name: str,
-    data_source_func,
-    report_type: str,
-    code: str,
-    start_date: str = None,
-    end_date: str = None,
-    year: str = None,
-    quarter: int = None
-) -> str:
-    """
-    安全的财务报表数据获取函数，统一处理所有异常和错误情况
-    
-    参数:
-        func_name: 函数名称，用于日志记录
-        data_source_func: 数据源函数
-        report_type: 报告类型描述
-        code: 股票代码
-        start_date: 开始日期（可选）
-        end_date: 结束日期（可选）
-        year: 年份（可选）
-        quarter: 季度（可选）
-        
-    返回:
-        Markdown格式的数据表格或错误消息
-    """
-    try:
-        # 根据参数类型调用不同的数据源函数
-        if year and quarter:
-            df = data_source_func(code=code, year=year, quarter=quarter)
-        elif start_date and end_date:
-            df = data_source_func(code=code, start_date=start_date, end_date=end_date)
-        else:
-            raise ValueError("Invalid parameters provided")
-        
-        logger.info(f"Successfully retrieved {report_type} data for {code}")
-        from src.formatting.markdown_formatter import format_df_to_markdown
-        return format_df_to_markdown(df)
-        
-    except Exception as e:
-        logger.exception(f"Exception processing {func_name} for {code}: {e}")
-        return f"Error: An unexpected error occurred: {e}"
-
-
-def register_financial_report_tools(app: FastMCP, active_data_source: FinancialDataSource):
+def register_financial_report_tools(app: FastMCP, active_data_source: BaostockDataSource):
     """
     向MCP应用注册财务报表相关工具
 
@@ -198,13 +153,13 @@ def register_financial_report_tools(app: FastMCP, active_data_source: FinancialD
         返回:
             包含业绩快报数据的Markdown表格或错误消息
         """
-        return safe_financial_report_fetch(
+        return safe_data_source_call(
             "get_performance_express_report",
             active_data_source.get_performance_express_report,
             "业绩快报",
-            code,
+            code=code,
             start_date=start_date,
-            end_date=end_date
+            end_date=end_date,
         )
 
     @app.tool()
@@ -221,12 +176,12 @@ def register_financial_report_tools(app: FastMCP, active_data_source: FinancialD
         返回:
             包含业绩预告数据的Markdown表格或错误消息
         """
-        return safe_financial_report_fetch(
+        return safe_data_source_call(
             "get_forecast_report",
             active_data_source.get_forecast_report,
             "业绩预告",
-            code,
+            code=code,
             start_date=start_date,
-            end_date=end_date
+            end_date=end_date,
         )
 

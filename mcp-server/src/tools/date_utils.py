@@ -4,15 +4,14 @@
 """
 import logging
 from datetime import datetime, timedelta
-import calendar
 
 from mcp.server.fastmcp import FastMCP
-from src.data_source_interface import FinancialDataSource
+from src.baostock_data_source import BaostockDataSource
 
 logger = logging.getLogger(__name__)
 
 
-def register_date_utils_tools(app: FastMCP, active_data_source: FinancialDataSource):
+def register_date_utils_tools(app: FastMCP, active_data_source: BaostockDataSource):
     """
     向MCP应用注册日期工具
 
@@ -20,19 +19,6 @@ def register_date_utils_tools(app: FastMCP, active_data_source: FinancialDataSou
         app: FastMCP应用实例
         active_data_source: 活跃的金融数据源
     """
-
-    # @app.tool()
-    # def get_current_date() -> str:
-    #     """
-    #     获取当前日期，可用于查询最新数据。
-
-    #     Returns:
-    #         当前日期，格式为'YYYY-MM-DD'。
-    #     """
-    #     logger.info("Tool 'get_current_date' called")
-    #     current_date = datetime.now().strftime("%Y-%m-%d")
-    #     logger.info(f"Returning current date: {current_date}")
-    #     return current_date
 
     @app.tool()
     def get_latest_trading_date() -> str:
@@ -148,18 +134,7 @@ def register_date_utils_tools(app: FastMCP, active_data_source: FinancialDataSou
                 start_date = datetime(now.year, now.month - 1, 1)
             middle_date = start_date
 
-        # 格式化为用户友好的显示
-        def get_month_end_day(year, month):
-            return calendar.monthrange(year, month)[1]
-
-        # 确保结束日期不超过当前日期
-        end_day = min(get_month_end_day(
-            end_date.year, end_date.month), end_date.day)
-        end_display_date = f"{end_date.year}年{end_date.month}月"
-        end_iso_date = f"{end_date.year}-{end_date.month:02d}-{end_day:02d}"
-
-        # 开始日期显示
-        start_display_date = f"{start_date.year}年{start_date.month}月"
+        end_iso_date = f"{end_date.year}-{end_date.month:02d}-{end_date.day:02d}"
         start_iso_date = f"{start_date.year}-{start_date.month:02d}-01"
 
         # 如果跨年或时间段较长，添加年份显示
