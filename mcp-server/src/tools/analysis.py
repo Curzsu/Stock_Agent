@@ -6,8 +6,8 @@ import logging
 from datetime import datetime, timedelta
 
 from mcp.server.fastmcp import FastMCP
-from src.data_source_interface import FinancialDataSource, NoDataFoundError
-from src.formatting.markdown_formatter import format_df_to_markdown
+from src.baostock_data_source import BaostockDataSource
+from src.data_source_interface import NoDataFoundError
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +69,7 @@ def fetch_latest_financial_bundle(data_source, code: str, now=None):
     )
 
 
-def register_analysis_tools(app: FastMCP, active_data_source: FinancialDataSource):
+def register_analysis_tools(app: FastMCP, active_data_source: BaostockDataSource):
     """
     向MCP应用注册分析工具
 
@@ -107,7 +107,6 @@ def register_analysis_tools(app: FastMCP, active_data_source: FinancialDataSourc
                 profit_data = financial_bundle["profit"]
                 growth_data = financial_bundle["growth"]
                 balance_data = financial_bundle["balance"]
-                dupont_data = financial_bundle["dupont"]
 
             if analysis_type in ["technical", "comprehensive"]:
                 # 获取历史价格

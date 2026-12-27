@@ -6,13 +6,13 @@ import logging
 from typing import Optional
 
 from mcp.server.fastmcp import FastMCP
-from src.data_source_interface import FinancialDataSource
+from src.baostock_data_source import BaostockDataSource
 from src.tools.base import call_macro_data_tool
 
 logger = logging.getLogger(__name__)
 
 
-def register_macroeconomic_tools(app: FastMCP, active_data_source: FinancialDataSource):
+def register_macroeconomic_tools(app: FastMCP, active_data_source: BaostockDataSource):
     """
     向MCP应用注册宏观经济数据工具
 
@@ -75,14 +75,14 @@ def register_macroeconomic_tools(app: FastMCP, active_data_source: FinancialData
         # 对year_type进行基本验证
         if year_type not in ['0', '1']:
             logger.warning(f"Invalid year_type requested: {year_type}")
-            return "Error: Invalid year_type '{year_type}'. Valid options are '0' (announcement date) or '1' (effective date)."
+            return f"Error: Invalid year_type '{year_type}'. Valid options are '0' (announcement date) or '1' (effective date)."
 
         return call_macro_data_tool(
             "get_required_reserve_ratio_data",
             active_data_source.get_required_reserve_ratio_data,
             "存款准备金率",
             start_date, end_date,
-            yearType=year_type  # 正确命名传递给Baostock的额外参数
+            year_type=year_type,
         )
 
     @app.tool()
@@ -124,22 +124,3 @@ def register_macroeconomic_tools(app: FastMCP, active_data_source: FinancialData
             "年度货币供应量",
             start_date, end_date
         )
-
-    # @app.tool()
-    # def get_shibor_data(start_date: Optional[str] = None, end_date: Optional[str] = None) -> str:
-    #     """
-    #     获取指定日期范围内的SHIBOR（上海银行间同业拆放利率）数据
-
-    #     参数:
-    #         start_date: 可选的开始日期，格式为'YYYY-MM-DD'
-    #         end_date: 可选的结束日期，格式为'YYYY-MM-DD'
-
-    #     返回:
-    #         包含SHIBOR数据的Markdown表格或错误消息
-    #     """
-    #     return call_macro_data_tool(
-    #         "get_shibor_data",
-    #         active_data_source.get_shibor_data,
-    #         "SHIBOR",
-    #         start_date, end_date
-    #     )
