@@ -137,20 +137,6 @@ python -m scripts.start_local
 
 > 字体、排障与样式说明见 [PDF 排版文档](docs/development.md#pdf-排版) 和 [PDF 模板说明](agents/src/utils/pdf_templates/README.md)。
 
-## 目录结构
-
-```text
-Stock_Agent/
-├── frontend/       网页前端（工作台与管理后台）
-├── backend/        后端服务（登录、任务与接口）
-├── agents/         AI 分析流程与研报生成
-├── mcp-server/     行情、财务与新闻取数工具
-├── finex_data/     行情数据底层访问模块
-├── scripts/        启动与 PDF 安装脚本
-├── tests/          自动化测试
-└── docs/           开发、排障与架构文档
-```
-
 ## 免责声明
 
 本项目仅供学习和研究使用，不构成投资建议。股市有风险，投资需谨慎。
