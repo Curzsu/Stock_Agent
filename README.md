@@ -81,52 +81,22 @@
 
 ## 快速开始
 
-**准备工作**：Python 3.10+、Node.js 22+、Docker，以及一个大模型 API Key（兼容 OpenAI 接口、支持工具调用）。
+准备环境：Python 3.10+、Node.js 22+、Docker，以及一个大模型 API Key（兼容 OpenAI 接口、支持工具调用）。
 
-### 1. 拉取代码并安装依赖
+1. **安装依赖**
+   ```bash
+   git clone --branch v3.0 https://github.com/Curzsu/Stock_Agent.git
+   cd Stock_Agent
+   python -m venv venv
+   # 激活环境：Windows 运行 .\venv\Scripts\Activate.ps1，Mac/Linux 运行 source venv/bin/activate
+   python -m pip install -r requirements.txt
+   npm ci --prefix frontend
+   npm run build --prefix frontend
+   ```
 
-```bash
-git clone --branch v3.0 https://github.com/Curzsu/Stock_Agent.git
-cd Stock_Agent
-python -m venv venv
-```
+2. **填写配置**：复制 `agents/.env.example` 为 `agents/.env`，填入大模型 API 信息（完整配置见 [开发文档](docs/development.md)）。
 
-激活虚拟环境（Windows PowerShell：`.\venv\Scripts\Activate.ps1`；Linux/macOS：`source venv/bin/activate`），再执行：
-
-```bash
-python -m pip install -r requirements.txt
-npm ci --prefix frontend
-npm run build --prefix frontend
-```
-
-### 2. 填写配置文件
-
-复制 `agents/.env.example` 为 `agents/.env`，填入以下 4 项：
-
-```dotenv
-OPENAI_COMPATIBLE_API_KEY=your-api-key
-OPENAI_COMPATIBLE_BASE_URL=https://your-provider.example/v1
-OPENAI_COMPATIBLE_MODEL=your-model-id
-FINEX_MODEL_CONFIG_KEY=your-fernet-key
-```
-
-最后一项用于本地加密保存密钥，运行下面命令即可生成（已有密钥请保留）：
-
-```bash
-python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-```
-
-### 3. 启动并生成第一份研报
-
-1. 先打开 Docker。
-2. 在项目根目录运行启动命令（或直接运行 [Windows 脚本](scripts/start_server.bat) / [Linux·macOS 脚本](scripts/start_server.sh)）：
-
-```bash
-python -m scripts.start_local
-```
-
-3. 打开 [管理后台](http://127.0.0.1:8100/ops)，创建你的登录账号。
-4. 打开 [FINEX 工作台](http://127.0.0.1:8100/) 登录，输入任意 A 股名称即可生成研报。
+3. **启动使用**：打开 Docker 后运行 `python -m scripts.start_local`，访问 [管理后台](http://127.0.0.1:8100/ops) 建号，再打开 [工作台](http://127.0.0.1:8100/) 开始研究。
 
 ## PDF 导出（可选）
 
