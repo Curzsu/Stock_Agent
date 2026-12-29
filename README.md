@@ -23,8 +23,7 @@
   <a href="#快速开始"><strong>快速开始</strong></a> &nbsp;·&nbsp;
   <a href="#架构设计">架构设计</a> &nbsp;·&nbsp;
   <a href="#界面预览">界面预览</a> &nbsp;·&nbsp;
-  <a href="#核心功能">核心功能</a> &nbsp;·&nbsp;
-  <a href="#更多文档">文档</a>
+  <a href="#核心功能">核心功能</a>
 </p>
 
 ## 架构设计
@@ -75,18 +74,16 @@
 
 ## 核心功能
 
-- **股票识别**：支持沪深 A 股代码、简称、历史名称和常用品牌。输入“东鹏特饮”可直接匹配东鹏饮料，错别字和歧义名称会在首页显示候选，确认后才创建任务。
-- **四维协作研究**：基本面、技术面、估值、新闻四路并行分析并汇总研报，基于 MCP 行情、财务与新闻工具取数，支持失败自动补试与手动重试。
-- **行情与任务管理**：展示上证指数日终行情与个股历史 K 线；任务与报告持久化至 PostgreSQL，支持进度跟踪与历史报告管理。
-- **多格式导出**：支持在线阅读、导出 Markdown，以及基于 Pandoc 3 + Typst 本机离线排版生成含独立摘要、目录和中文样式的 PDF。
-- **账号与多档模型配置**：内置登录会话与本机运维页（`/ops`），支持管理 A–E 五套「四维分析 + 综合研判」模型组合。
-- **可选链路追踪**：按需接入 LangSmith，查看模型调用、token 用量与工具耗时。
+- **输名字就能查**：支持 A 股代码、简称、曾用名和品牌名（如输入“东鹏特饮”自动匹配东鹏饮料）；重名或错字会先列出候选供确认。
+- **四维并行写研报**：同时从基本面、技术面、估值、新闻四个维度拉取最新数据并汇总成报告；单路失败可自动或手动重试。
+- **行情与历史记录**：内置上证指数、个股历史 K 线，自动保存任务进度与历史报告。
+- **在线读 & 一键导出**：支持网页阅读、导出 Markdown，或 1 秒离线生成带封面和目录的 PDF。
 
 ## 快速开始
 
-环境要求：Python 3.10+、Node.js 22+、Docker（运行本地 PostgreSQL），以及支持工具调用的 OpenAI 兼容模型接口。
+**准备工作**：Python 3.10+、Node.js 22+、Docker，以及一个大模型 API Key（兼容 OpenAI 接口、支持工具调用）。
 
-### 1. 安装依赖并构建前端
+### 1. 拉取代码并安装依赖
 
 ```bash
 git clone --branch v3.0 https://github.com/Curzsu/Stock_Agent.git
@@ -94,7 +91,7 @@ cd Stock_Agent
 python -m venv venv
 ```
 
-激活虚拟环境（Windows PowerShell 执行 `.\venv\Scripts\Activate.ps1`，Linux/macOS 执行 `source venv/bin/activate`），然后安装依赖并构建前端：
+激活虚拟环境（Windows PowerShell：`.\venv\Scripts\Activate.ps1`；Linux/macOS：`source venv/bin/activate`），再执行：
 
 ```bash
 python -m pip install -r requirements.txt
@@ -102,11 +99,9 @@ npm ci --prefix frontend
 npm run build --prefix frontend
 ```
 
-> 依赖包含 `uv`，首次启动 MCP 数据服务时会自动准备其环境。
+### 2. 填写配置文件
 
-### 2. 配置环境变量
-
-将 `agents/.env.example` 复制为 `agents/.env`，填写模型接口与加密密钥 `FINEX_MODEL_CONFIG_KEY`：
+复制 `agents/.env.example` 为 `agents/.env`，填入以下 4 项：
 
 ```dotenv
 OPENAI_COMPATIBLE_API_KEY=your-api-key
@@ -115,60 +110,46 @@ OPENAI_COMPATIBLE_MODEL=your-model-id
 FINEX_MODEL_CONFIG_KEY=your-fernet-key
 ```
 
-生成 `FINEX_MODEL_CONFIG_KEY`（已有密钥请保留并继续沿用）：
+最后一项用于本地加密保存密钥，运行下面命令即可生成（已有密钥请保留）：
 
 ```bash
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-> 完整配置项见 [`agents/.env.example`](agents/.env.example)，Gemini 兼容方式见 [开发与排障说明](docs/development.md#gemini-兼容层)。
+### 3. 启动并生成第一份研报
 
-### 3. 启动并访问
-
-先启动 Docker Desktop / Docker Engine，再在已激活虚拟环境的项目根目录运行启动器（自动拉起 PostgreSQL、执行迁移并启动 FastAPI）：
+1. 先打开 Docker。
+2. 在项目根目录运行启动命令（或直接运行 [Windows 脚本](scripts/start_server.bat) / [Linux·macOS 脚本](scripts/start_server.sh)）：
 
 ```bash
 python -m scripts.start_local
 ```
 
-也可直接运行 [Windows 启动脚本](scripts/start_server.bat) 或 [Linux/macOS 启动脚本](scripts/start_server.sh)。
-
-首次使用：
-1. 打开 [本机运维页](http://127.0.0.1:8100/ops) 创建登录账号（也可在此配置 A–E 多档模型与管理任务）。
-2. 打开 [FINEX 工作台](http://127.0.0.1:8100/) 登录并发起研究。
+3. 打开 [管理后台](http://127.0.0.1:8100/ops)，创建你的登录账号。
+4. 打开 [FINEX 工作台](http://127.0.0.1:8100/) 登录，输入任意 A 股名称即可生成研报。
 
 ## PDF 导出（可选）
 
-在线阅读和 Markdown 导出无需安装额外工具。PDF 研报生成相比市面上常见的 XeLaTeX / Tectonic 多遍编译方案，采用 Rust 原生的 Typst 进行研报导出，**提速 36 倍！** 无需安装或联网下载 TeX 宏包，单份含封面插画、评级卡、独立目录与财务表格的完整研报在 1 秒内即可本机离线出图。
+网页阅读和 Markdown 导出开箱即用。PDF 导出采用 **Typst**，相较于传统 LaTeX 排版快 **36 倍**：
 
-如需启用 PDF 导出：
+- **Windows**：`powershell -ExecutionPolicy Bypass -File scripts/setup_pdf.ps1`
+- **Linux / macOS**：安装 Pandoc 3、[Typst](https://github.com/typst/typst/releases) 和中文字体（如 Noto Sans CJK SC）
 
-- **Windows x64**：运行 `powershell -ExecutionPolicy Bypass -File scripts/setup_pdf.ps1` 自动安装便携版 Pandoc 3 与 Typst 到 `.tools/pdf`。
-- **Linux / macOS**：安装 Pandoc 3 与 [Typst](https://github.com/typst/typst/releases)（以及中文字体，如 Noto Sans CJK SC）。
-
-手动重排已有 Markdown：`python scripts/generate_pdf.py "<markdown路径>"`。字体、超时与排障见 [开发与排障说明](docs/development.md#pdf-排版)。
+> 字体、排障与样式说明见 [PDF 排版文档](docs/development.md#pdf-排版) 和 [PDF 模板说明](agents/src/utils/pdf_templates/README.md)。
 
 ## 目录结构
 
 ```text
-backend/        FastAPI 接口、账号会话与任务调度
-frontend/       React 研究工作台、报告展示与运维页
-agents/         LangGraph 分析流程、共享工具与报告生成
-mcp-server/     行情、财务与新闻数据工具
-finex_data/     BaoStock 跨进程共享访问运行时
-scripts/        启动、PDF 安装与检查脚本
-tests/          后端与前端回归测试
-docs/           开发、排障、CI 与架构说明
+Stock_Agent/
+├── frontend/       网页前端（工作台与管理后台）
+├── backend/        后端服务（登录、任务与接口）
+├── agents/         AI 分析流程与研报生成
+├── mcp-server/     行情、财务与新闻取数工具
+├── finex_data/     行情数据底层访问模块
+├── scripts/        启动与 PDF 安装脚本
+├── tests/          自动化测试
+└── docs/           开发、排障与架构文档
 ```
-
-## 更多文档
-
-- **[开发与排障说明](docs/development.md)**：数据库与备份恢复、账号与多档模型配置、重试与取数保护、PDF 配置、本地测试检查与 API 调用说明
-- **[LangSmith 追踪配置](docs/langsmith.md)**：云端追踪、采样与脱敏配置
-- **[CI 设计说明](docs/ci-design.md)**：自动化测试与检查范围
-- **[React 前端架构](docs/frontend-architecture.md)**：前端模块划分与数据隔离设计
-- **[PDF 模板说明](agents/src/utils/pdf_templates/README.md)**：主题样式与资源许可证
-- **交互式 API 文档**：启动服务后访问 [http://127.0.0.1:8100/docs](http://127.0.0.1:8100/docs)
 
 ## 免责声明
 
